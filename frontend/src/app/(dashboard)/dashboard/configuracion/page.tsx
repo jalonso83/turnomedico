@@ -454,7 +454,9 @@ export default function ConfiguracionPage() {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-gray-500 truncate">{sec.email}</p>
+                    <p className="text-xs text-gray-500 truncate">
+                      {[sec.email, sec.phone].filter(Boolean).join(" · ")}
+                    </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {/* Toggle permiso de horario */}

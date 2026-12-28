@@ -16,6 +16,7 @@ import {
   SessionExpiredError,
   setOffice,
 } from "@/lib/api";
+import { MeContext } from "@/lib/me-context";
 import ChangePasswordModal from "@/components/ChangePasswordModal";
 import OfficeInvitations from "@/components/OfficeInvitations";
 import {
@@ -33,7 +34,9 @@ import {
   Loader2,
 } from "lucide-react";
 
-type NavVisibility = true | false | "schedule";
+type NavVisibility = true | false | "schedule" | "only";
+
+const SECRETARY_PROFILE = "/dashboard/mi-cuenta";
 
 const ALL_NAV_ITEMS: {
   href: string;
@@ -48,12 +51,14 @@ const ALL_NAV_ITEMS: {
   { href: "/dashboard/horarios", label: "Horarios", icon: Clock, secretary: "schedule" },
   { href: "/dashboard/servicios", label: "Servicios", icon: ClipboardList, secretary: false },
   { href: "/dashboard/perfil", label: "Mi perfil", icon: UserCircle, secretary: false },
+  { href: SECRETARY_PROFILE, label: "Mi perfil", icon: UserCircle, secretary: "only" },
   { href: "/dashboard/configuracion", label: "Configuración", icon: Settings, secretary: false },
 ];
 
 /** Rutas que la secretaria PUEDE abrir (todo lo demás se redirige a /dashboard). */
 function secretaryCanAccess(pathname: string, canManageSchedule: boolean): boolean {
   if (pathname === "/dashboard") return true; // agenda del día (lista)
+  if (pathname === SECRETARY_PROFILE) return true;
   if (pathname.startsWith("/dashboard/turnos")) return true;
   if (pathname.startsWith("/dashboard/caja")) return true;
   if (pathname.startsWith("/dashboard/pacientes")) return true;
@@ -128,7 +133,11 @@ export default function DashboardLayout({
 
   // Gating de rutas para la secretaria
   useEffect(() => {
-    if (!me || me.role !== "SECRETARY") return;
+    if (!me) return;
+    if (me.role !== "SECRETARY") {
+      if (pathname === SECRETARY_PROFILE) router.replace("/dashboard/perfil");
+      return;
+    }
     if (!secretaryCanAccess(pathname, office?.canManageSchedule ?? false)) {
       router.replace("/dashboard");
     }
@@ -151,6 +160,7 @@ export default function DashboardLayout({
   const withoutOffice = isSecretary && !office;
 
   const navItems = ALL_NAV_ITEMS.filter((item) => {
+    if (item.secretary === "only") return isSecretary;
     if (!isSecretary) return true;
     if (withoutOffice) return false;
     if (item.secretary === true) return true;
@@ -305,7 +315,7 @@ export default function DashboardLayout({
             <div role="status" aria-label="Cargando" className="flex justify-center py-24">
               <Loader2 className="w-6 h-6 text-teal animate-spin" />
             </div>
-          ) : withoutOffice ? (
+          ) : withoutOffice && pathname !== SECRETARY_PROFILE ? (
             <div className="max-w-md mx-auto mt-16 text-center">
               <p className="font-semibold text-navy">No tienes ningún consultorio activo</p>
               <p className="text-sm text-gray-500 mt-1">
@@ -313,7 +323,9 @@ export default function DashboardLayout({
               </p>
             </div>
           ) : (
-            children
+            <MeContext value={{ me, updateMe: (data) => setMe((prev) => prev && { ...prev, ...data }) }}>
+              {children}
+            </MeContext>
           )}
         </main>
       </div>

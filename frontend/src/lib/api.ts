@@ -247,6 +247,7 @@ export interface MeData {
   id: string;
   name: string;
   email: string;
+  phone: string | null;
   role: "DOCTOR" | "SECRETARY" | "PLATFORM_ADMIN";
   canManageSchedule: boolean;
   /** La contraseña se la puso el médico al crear la cuenta. */
@@ -865,6 +866,17 @@ export const dashboard = {
   // ── Usuario logueado (rol + permisos) ─────────────────────
   getMe: (token: string) =>
     api<MeData>("/dashboard/me", { token }),
+
+  /** Solo la secretaria: sus propios datos. */
+  updateMe: (data: { name: string; phone: string }, token: string) =>
+    api<{ name: string; phone: string | null }>("/dashboard/me", {
+      method: "PATCH",
+      body: JSON.stringify(data),
+      token,
+    }),
+
+  leaveOffice: (officeId: string, token: string) =>
+    api(`/dashboard/me/offices/${officeId}`, { method: "DELETE", token }),
 
   // ── Staff / Secretarias (solo el doctor) ──────────────────
   getStaff: (token: string) => api<StaffMember[]>("/dashboard/staff", { token }),
