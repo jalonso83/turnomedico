@@ -933,6 +933,7 @@ export const dashboard = {
       tenantPatientId: string;
       name: string;
       phone: string;
+      phoneEditable: boolean;
       email: string | null;
       cedula: string | null;
       dateOfBirth: string | null;
@@ -957,6 +958,7 @@ export const dashboard = {
     id: string,
     data: Partial<{
       name: string;
+      phone: string;
       cedula: string | null;
       dateOfBirth: string | null;
       gender: string | null;
@@ -973,4 +975,13 @@ export const dashboard = {
       body: JSON.stringify(data),
       token,
     }),
+
+  checkPatientDeletion: (id: string, token: string) =>
+    api<{ canDelete: boolean; reason: string | null; appointments: number }>(
+      `/dashboard/patients/${id}/deletion-check`,
+      { token }
+    ),
+
+  deletePatient: (id: string, token: string) =>
+    api(`/dashboard/patients/${id}`, { method: "DELETE", token }),
 };

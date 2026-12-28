@@ -1,9 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { AppointmentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { isValidPhoneRD } from '../../common/utils/phone.util';
+import { todayRDDate } from '../../common/utils/timezone.util';
+
+/** Los 10 dígitos del número, sin guiones ni el 1 inicial. */
+function phoneDigits(phone: string): string {
+  return phone.replace(/\D/g, '').slice(-10);
+}
 
 @Injectable()
 export class PatientsService {
@@ -417,6 +426,7 @@ export class PatientsService {
         tenantPatientId: tp.id,
         name: tp.patient.name,
         phone: tp.patient.phone,
+        phoneEditable: !(await this.isInAnotherTenant(patientId, tenantId)),
         email: tp.patient.email,
         cedula: tp.patient.cedula,
         dateOfBirth: tp.patient.dateOfBirth,
@@ -434,12 +444,65 @@ export class PatientsService {
     };
   }
 
-  /** Editar datos NO clínicos (lo que puede hacer la secretaria). */
+  private async isInAnotherTenant(patientId: string, tenantId: string) {
+    const others = await this.prisma.tenantPatient.count({
+      where: { patientId, tenantId: { not: tenantId } },
+    });
+    return others > 0;
+  }
+
+  /**
+   * El teléfono identifica al paciente en TODO el sistema: con él se le
+   * reconoce al reservar en cualquier consultorio.
+   */
+  private async assertPhoneCanChange(
+    patientId: string,
+    tenantId: string,
+    currentPhone: string,
+    newPhone: string,
+  ) {
+    if (!isValidPhoneRD(newPhone)) {
+      throw new BadRequestException(
+        'Teléfono inválido. Usa el formato dominicano: 809-000-0000',
+      );
+    }
+    if (await this.isInAnotherTenant(patientId, tenantId)) {
+      throw new ConflictException(
+        'El teléfono no se puede cambiar desde aquí: el paciente también está registrado en otro consultorio',
+      );
+    }
+
+    const digits = phoneDigits(newPhone);
+    if (digits === phoneDigits(currentPhone)) return; // solo cambió el formato
+
+    // Se comparan los dígitos: "809-555-1234" y "8095551234" son el mismo número.
+    const owners = await this.prisma.$queryRaw<{ name: string; here: boolean }[]>`
+      SELECT p.name, EXISTS (
+        SELECT 1 FROM tenant_patients tp
+        WHERE tp.patient_id = p.id AND tp.tenant_id = ${tenantId}
+      ) AS here
+      FROM patients p
+      WHERE p.id <> ${patientId}
+        AND right(regexp_replace(p.phone, '[^0-9]', '', 'g'), 10) = ${digits}
+      ORDER BY here DESC
+      LIMIT 1`;
+    if (owners.length > 0) {
+      // El nombre solo se dice si es paciente de este mismo consultorio.
+      throw new ConflictException(
+        owners[0].here
+          ? `Ese teléfono ya es de otro paciente: ${owners[0].name}`
+          : 'Ese teléfono ya está registrado a nombre de otro paciente',
+      );
+    }
+  }
+
+  /** Editar datos NO clínicos (doctor y secretaria). */
   async updateBasic(
     patientId: string,
     tenantId: string,
     data: {
       name?: string;
+      phone?: string;
       cedula?: string | null;
       dateOfBirth?: string | null;
       gender?: string | null;
@@ -452,9 +515,21 @@ export class PatientsService {
   ) {
     const tp = await this.prisma.tenantPatient.findUnique({
       where: { tenantId_patientId: { tenantId, patientId } },
+      include: { patient: { select: { phone: true } } },
     });
     if (!tp) {
       throw new NotFoundException('Paciente no encontrado en este consultorio');
+    }
+
+    const phoneChanges =
+      data.phone !== undefined && data.phone !== tp.patient.phone;
+    if (phoneChanges) {
+      await this.assertPhoneCanChange(
+        patientId,
+        tenantId,
+        tp.patient.phone,
+        data.phone!,
+      );
     }
 
     // Validar la ARS si se envía un id
@@ -468,6 +543,7 @@ export class PatientsService {
     // Campos del Patient global (demografía)
     const patientUpdate: Record<string, unknown> = {};
     if (data.name !== undefined) patientUpdate.name = data.name;
+    if (phoneChanges) patientUpdate.phone = data.phone;
     if (data.cedula !== undefined) patientUpdate.cedula = data.cedula;
     if (data.address !== undefined) patientUpdate.address = data.address;
     if (data.gender !== undefined) patientUpdate.gender = data.gender;
@@ -495,5 +571,156 @@ export class PatientsService {
     ]);
 
     return this.getBasic(patientId, tenantId);
+  }
+
+  // ── Eliminación ────────────────────────────────────────────────────
+
+  /**
+   * Citas que se pueden borrar: nadie fue atendido en ellas, no tienen cobro
+   * ni nada clínico, y no están por ocurrir.
+   */
+  private deletableAppointments(
+    patientId: string,
+    tenantId: string,
+  ): Prisma.AppointmentWhereInput {
+    return {
+      tenantId,
+      patientId,
+      OR: [
+        {
+          status: {
+            in: [
+              AppointmentStatus.CANCELLED_PATIENT,
+              AppointmentStatus.CANCELLED_DOCTOR,
+              AppointmentStatus.NO_SHOW,
+            ],
+          },
+        },
+        {
+          status: {
+            in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED],
+          },
+          date: { lt: todayRDDate() },
+        },
+      ],
+      startedAt: null,
+      completedAt: null,
+      enteredConsultoryAt: null,
+      payment: { is: null },
+      consultationNote: { is: null },
+      vitalSigns: { is: null },
+      prescription: { is: null },
+      review: { is: null },
+    };
+  }
+
+  private async deletionStatus(
+    db: Prisma.TransactionClient,
+    patientId: string,
+    tenantId: string,
+  ) {
+    const tp = await db.tenantPatient.findUnique({
+      where: { tenantId_patientId: { tenantId, patientId } },
+      include: { patient: { select: { name: true } } },
+    });
+    if (!tp) {
+      throw new NotFoundException('Paciente no encontrado en este consultorio');
+    }
+
+    const mine = { tenantId, patientId };
+    const [total, deletable, payments, open] = await Promise.all([
+      db.appointment.count({ where: mine }),
+      db.appointment.count({
+        where: this.deletableAppointments(patientId, tenantId),
+      }),
+      db.consultationPayment.count({ where: mine }),
+      db.appointment.count({
+        where: {
+          ...mine,
+          date: { gte: todayRDDate() },
+          startedAt: null,
+          status: {
+            in: [
+              AppointmentStatus.PENDING,
+              AppointmentStatus.CONFIRMED,
+              AppointmentStatus.ARRIVED,
+            ],
+          },
+        },
+      }),
+    ]);
+
+    const hasMedicalHistory = [
+      tp.bloodType,
+      tp.allergies,
+      tp.chronicConditions,
+      tp.currentMedications,
+      tp.surgeries,
+      tp.familyHistory,
+    ].some((value) => value?.trim());
+
+    let reason: string | null = null;
+    if (payments > 0) {
+      reason = 'Tiene cobros registrados. Eliminarlo descuadraría la caja.';
+    } else if (total - deletable > open) {
+      reason = 'Ya vino al consultorio. Su expediente debe conservarse.';
+    } else if (hasMedicalHistory) {
+      reason = 'Tiene antecedentes médicos guardados en su ficha.';
+    } else if (total > deletable) {
+      reason = 'Tiene una cita pendiente. Cancélala primero.';
+    }
+
+    return { tenantPatientId: tp.id, name: tp.patient.name, total, reason };
+  }
+
+  async checkDeletion(patientId: string, tenantId: string) {
+    const status = await this.deletionStatus(this.prisma, patientId, tenantId);
+    return {
+      data: {
+        canDelete: status.reason === null,
+        reason: status.reason,
+        appointments: status.total,
+      },
+      message: 'Revisión para eliminar',
+    };
+  }
+
+  /**
+   * Quita al paciente de ESTE consultorio. Su registro global solo se borra si
+   * ningún otro consultorio lo usa.
+   */
+  async remove(patientId: string, tenantId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const status = await this.deletionStatus(tx, patientId, tenantId);
+      if (status.reason) throw new ConflictException(status.reason);
+
+      await tx.notification.deleteMany({ where: { tenantId, patientId } });
+
+      // Borrar una cita arrastra su cobro y sus notas. Por eso se repiten las
+      // condiciones aquí: si algo cambió desde la revisión, no se borra nada.
+      const deleted = await tx.appointment.deleteMany({
+        where: this.deletableAppointments(patientId, tenantId),
+      });
+      if (deleted.count !== status.total) {
+        throw new ConflictException(
+          'Las citas del paciente acaban de cambiar. Intenta de nuevo.',
+        );
+      }
+      await tx.tenantPatient.delete({ where: { id: status.tenantPatientId } });
+
+      await tx.patient.deleteMany({
+        where: {
+          id: patientId,
+          tenantPatients: { none: {} },
+          appointments: { none: {} },
+          notifications: { none: {} },
+          reviews: { none: {} },
+          smartReminders: { none: {} },
+          payments: { none: {} },
+        },
+      });
+    });
+
+    return { data: { id: patientId }, message: 'Paciente eliminado' };
   }
 }

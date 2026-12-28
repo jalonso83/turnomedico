@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Clock,
   ArrowRight,
+  Pencil,
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
 
@@ -231,6 +232,9 @@ export default function PacientesPage() {
                 <th className="w-36 text-left text-xs font-semibold text-navy uppercase tracking-wider px-6 py-3">
                   Total visitas
                 </th>
+                <th className="w-28 text-left text-xs font-semibold text-navy uppercase tracking-wider px-6 py-3">
+                  Ficha
+                </th>
                 <th className="w-24 text-right text-xs font-semibold text-navy uppercase tracking-wider px-6 py-3">
                   Historial
                 </th>
@@ -286,6 +290,17 @@ export default function PacientesPage() {
                           {totalVisits} visitas
                         </span>
                       </td>
+                      <td className="px-6 py-4">
+                        <Link
+                          href={`/dashboard/pacientes/${patient.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Editar a ${patient.name}`}
+                          className="inline-flex items-center gap-1.5 text-sm font-medium text-teal hover:text-teal-dark"
+                        >
+                          <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          Editar
+                        </Link>
+                      </td>
                       <td className="px-6 py-4 text-right">
                         {isExpanded ? (
                           <ChevronUp className="w-5 h-5 text-gray-400 inline" />
@@ -298,7 +313,7 @@ export default function PacientesPage() {
                     {/* Historial: fila aparte que ocupa todo el ancho */}
                     {isExpanded && (
                       <tr>
-                        <td colSpan={5} className="px-6 pb-4 bg-gray-50/50">
+                        <td colSpan={6} className="px-6 pb-4 bg-gray-50/50">
                           {isLoadingHistory ? (
                             <div className="py-4 space-y-2">
                               {[1, 2].map((i) => (

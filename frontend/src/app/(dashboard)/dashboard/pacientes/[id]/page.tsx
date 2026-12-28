@@ -21,8 +21,10 @@ import {
   ClipboardList,
   Heart,
   ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import { getToken, dashboard, publicApi } from "@/lib/api";
+import DeletePatientModal from "@/components/DeletePatientModal";
 
 interface PatientDetail {
   id: string;
@@ -66,6 +68,9 @@ interface TimelineEntry {
   hasVitals: boolean;
   vitalsSummary: { bp: string | null; hr: number | null; weight: number | null; temp: number | null } | null;
 }
+
+const PHONE_LOCKED =
+  "No se puede cambiar: el paciente también está registrado en otro consultorio.";
 
 type Tab = "datos" | "antecedentes" | "historial";
 
@@ -112,7 +117,12 @@ function DoctorPatientDetail() {
   const [error, setError] = useState("");
 
   // Editable form state (mirrors patient on load)
-  const [form, setForm] = useState<Partial<PatientDetail>>({});
+  const [form, setForm] = useState<
+    Partial<PatientDetail> & { insuranceId?: string; affiliateNumber?: string }
+  >({});
+  const [phoneEditable, setPhoneEditable] = useState(false);
+  const [insurances, setInsurances] = useState<Array<{ id: string; name: string }>>([]);
+  const [showDelete, setShowDelete] = useState(false);
 
   const fetchPatient = useCallback(async () => {
     const token = getToken();
@@ -121,9 +131,17 @@ function DoctorPatientDetail() {
       return;
     }
     try {
-      const data = (await dashboard.getPatient(patientId, token)) as PatientDetail;
+      const [data, basic] = await Promise.all([
+        dashboard.getPatient(patientId, token) as Promise<PatientDetail>,
+        dashboard.getPatientBasic(patientId, token),
+      ]);
       setPatient(data);
+      setPhoneEditable(basic.phoneEditable);
       setForm({
+        name: data.name,
+        phone: data.phone,
+        insuranceId: basic.insuranceId ?? "",
+        affiliateNumber: basic.affiliateNumber ?? "",
         cedula: data.cedula ?? "",
         dateOfBirth: data.dateOfBirth ? String(data.dateOfBirth).split("T")[0] : "",
         gender: data.gender ?? "",
@@ -159,6 +177,10 @@ function DoctorPatientDetail() {
 
   useEffect(() => {
     fetchPatient();
+    publicApi
+      .getInsurances()
+      .then((list) => setInsurances(list.map((i) => ({ id: i.id, name: i.name }))))
+      .catch(() => {});
   }, [fetchPatient]);
 
   useEffect(() => {
@@ -172,7 +194,20 @@ function DoctorPatientDetail() {
     if (!token) return;
     setSaving(true);
     setSaveMsg("");
+    setError("");
     try {
+      // Primero los datos básicos: son los que el servidor puede rechazar
+      // (nombre vacío, teléfono de otro paciente).
+      await dashboard.updatePatientBasic(
+        patientId,
+        {
+          name: form.name,
+          phone: phoneEditable ? form.phone : undefined,
+          insuranceId: form.insuranceId || null,
+          affiliateNumber: form.affiliateNumber || null,
+        },
+        token,
+      );
       await dashboard.updateMedicalHistory(
         patientId,
         {
@@ -282,8 +317,24 @@ function DoctorPatientDetail() {
               </div>
             )}
           </div>
+          <button
+            onClick={() => setShowDelete(true)}
+            className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-red-600 px-3 py-2 rounded-lg hover:bg-red-50 transition-colors shrink-0"
+          >
+            <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+            Eliminar
+          </button>
         </div>
       </div>
+
+      {showDelete && (
+        <DeletePatientModal
+          patientId={patientId}
+          patientName={patient.name}
+          onClose={() => setShowDelete(false)}
+          onDeleted={() => router.replace("/dashboard/pacientes")}
+        />
+      )}
 
       {/* Tabs */}
       <div className="flex gap-1 border-b border-gray-200 mb-4">
@@ -327,6 +378,46 @@ function DoctorPatientDetail() {
       {tab === "datos" && (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <FormField label="Nombre">
+              <input
+                type="text"
+                value={form.name ?? ""}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="form-input"
+              />
+            </FormField>
+            <FormField label="Teléfono" hint={phoneEditable ? undefined : PHONE_LOCKED}>
+              <input
+                type="tel"
+                value={form.phone ?? ""}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                disabled={!phoneEditable}
+                className="form-input disabled:bg-gray-100 disabled:text-gray-500"
+              />
+            </FormField>
+            <FormField label="ARS">
+              <select
+                value={form.insuranceId ?? ""}
+                onChange={(e) => setForm({ ...form, insuranceId: e.target.value })}
+                className="form-input"
+              >
+                <option value="">Sin seguro (privado)</option>
+                {insurances.map((ars) => (
+                  <option key={ars.id} value={ars.id}>
+                    {ars.name}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField label="No. de afiliado">
+              <input
+                type="text"
+                value={form.affiliateNumber ?? ""}
+                onChange={(e) => setForm({ ...form, affiliateNumber: e.target.value })}
+                placeholder="Contrato / afiliado"
+                className="form-input"
+              />
+            </FormField>
             <FormField label="Cédula">
               <input
                 type="text"
@@ -572,6 +663,7 @@ interface BasicPatient {
   id: string;
   name: string;
   phone: string;
+  phoneEditable: boolean;
   cedula: string | null;
   dateOfBirth: string | null;
   gender: string | null;
@@ -597,6 +689,7 @@ function SecretaryPatientBasic() {
   const [insurances, setInsurances] = useState<Array<{ id: string; name: string }>>([]);
   const [form, setForm] = useState<{
     name: string;
+    phone: string;
     cedula: string;
     dateOfBirth: string;
     gender: string;
@@ -606,6 +699,7 @@ function SecretaryPatientBasic() {
     isVip: boolean;
   }>({
     name: "",
+    phone: "",
     cedula: "",
     dateOfBirth: "",
     gender: "",
@@ -626,6 +720,7 @@ function SecretaryPatientBasic() {
       setPatient(data);
       setForm({
         name: data.name ?? "",
+        phone: data.phone ?? "",
         cedula: data.cedula ?? "",
         dateOfBirth: data.dateOfBirth ? String(data.dateOfBirth).split("T")[0] : "",
         gender: data.gender ?? "",
@@ -660,7 +755,8 @@ function SecretaryPatientBasic() {
       await dashboard.updatePatientBasic(
         patientId,
         {
-          name: form.name || undefined,
+          name: form.name,
+          phone: patient?.phoneEditable ? form.phone : undefined,
           cedula: form.cedula || null,
           dateOfBirth: form.dateOfBirth || null,
           gender: form.gender || null,
@@ -731,9 +827,14 @@ function SecretaryPatientBasic() {
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
         <h2 className="text-sm font-semibold text-navy mb-4">Datos del paciente</h2>
         <div className="grid grid-cols-2 gap-4">
-          <div className="col-span-2">
+          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Nombre</label>
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
+            <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} disabled={!patient?.phoneEditable} className={`${inputClass} disabled:bg-gray-100 disabled:text-gray-500`} />
+            {!patient?.phoneEditable && <p className="mt-1 text-xs text-gray-500">{PHONE_LOCKED}</p>}
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Cédula</label>

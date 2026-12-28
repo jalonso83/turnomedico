@@ -3,6 +3,7 @@ import {
   Get,
   Put,
   Patch,
+  Delete,
   Param,
   Query,
   Body,
@@ -86,6 +87,26 @@ export class PatientsController {
     @CurrentTenant() tenantId: string,
   ) {
     return this.patientsService.findById(id, tenantId);
+  }
+
+  @Get(':id/deletion-check')
+  @Roles('DOCTOR')
+  @ApiOperation({ summary: 'Whether the patient can be deleted, and why not — doctor only' })
+  async checkDeletion(
+    @Param('id') id: string,
+    @CurrentTenant() tenantId: string,
+  ) {
+    return this.patientsService.checkDeletion(id, tenantId);
+  }
+
+  @Delete(':id')
+  @Roles('DOCTOR')
+  @ApiOperation({ summary: 'Delete a never-attended patient from this tenant — doctor only' })
+  async remove(
+    @Param('id') id: string,
+    @CurrentTenant() tenantId: string,
+  ) {
+    return this.patientsService.remove(id, tenantId);
   }
 
   @Get(':id/history')
