@@ -33,11 +33,15 @@ export class PatientsService {
     };
   }
 
-  async listByTenant(tenantId: string, search?: string, page = 1, limit = 20) {
+  async listByTenant(
+    tenantId: string,
+    search?: string,
+    page = 1,
+    limit = 20,
+    sort: 'recent' | 'name' = 'recent',
+  ) {
     // Sin techo, un `?limit=100000` traería la tabla entera de un golpe.
     limit = Math.min(Math.max(Number.isFinite(limit) ? limit : 20, 1), 100);
-    page = Math.max(Number.isFinite(page) ? page : 1, 1);
-    const skip = (page - 1) * limit;
 
     const where: any = { tenantId };
 
@@ -50,20 +54,27 @@ export class PatientsService {
       };
     }
 
-    const [tenantPatients, total] = await Promise.all([
-      this.prisma.tenantPatient.findMany({
-        where,
-        include: {
-          patient: {
-            select: { id: true, name: true, phone: true, email: true },
-          },
+    // Si la página pedida ya no existe (borraron pacientes, cambió el tamaño),
+    // se devuelve la última en vez de una lista vacía.
+    const total = await this.prisma.tenantPatient.count({ where });
+    const totalPages = Math.max(Math.ceil(total / limit), 1);
+    page = Math.min(Math.max(Number.isFinite(page) ? page : 1, 1), totalPages);
+
+    const tenantPatients = await this.prisma.tenantPatient.findMany({
+      where,
+      include: {
+        patient: {
+          select: { id: true, name: true, phone: true, email: true },
         },
-        skip,
-        take: limit,
-        orderBy: { updatedAt: 'desc' },
-      }),
-      this.prisma.tenantPatient.count({ where }),
-    ]);
+      },
+      skip: (page - 1) * limit,
+      take: limit,
+      // El id desempata: sin él, un paciente podría repetirse en dos páginas.
+      orderBy: [
+        sort === 'name' ? { patient: { name: 'asc' } } : { updatedAt: 'desc' },
+        { id: 'asc' },
+      ],
+    });
 
     // Get appointment stats for each patient
     const patientIds = tenantPatients.map((tp) => tp.patientId);
@@ -122,7 +133,7 @@ export class PatientsService {
         total,
         page,
         limit,
-        totalPages: Math.max(Math.ceil(total / limit), 1),
+        totalPages,
       },
       message: 'Pacientes obtenidos',
     };

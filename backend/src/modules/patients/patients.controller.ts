@@ -32,17 +32,20 @@ export class PatientsController {
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
+  @ApiQuery({ name: 'sort', required: false, enum: ['recent', 'name'] })
   async list(
     @CurrentTenant() tenantId: string,
     @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('sort') sort?: string,
   ) {
     return this.patientsService.listByTenant(
       tenantId,
       search,
       page ? parseInt(page, 10) : 1,
       limit ? parseInt(limit, 10) : 20,
+      sort === 'name' ? 'name' : 'recent',
     );
   }
 
