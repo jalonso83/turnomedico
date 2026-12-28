@@ -10,17 +10,17 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateStaffDto {
   @ApiProperty({ example: 'María Pérez' })
-  @IsString()
-  @IsNotEmpty()
+  @IsString({ message: 'Escribe el nombre' })
+  @IsNotEmpty({ message: 'Escribe el nombre' })
   name: string;
 
   @ApiProperty({ example: 'maria@consultorio.com' })
-  @IsEmail()
+  @IsEmail({}, { message: 'El correo no es válido' })
   email: string;
 
   @ApiProperty({ example: 'Temporal123', description: 'Contraseña temporal que el doctor le entrega' })
   @IsString()
-  @MinLength(6)
+  @MinLength(6, { message: 'La contraseña debe tener al menos 6 caracteres' })
   password: string;
 
   @ApiPropertyOptional({ example: '+18091234567' })

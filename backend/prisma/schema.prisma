@@ -11,6 +11,13 @@ datasource db {
 // ENUMS
 // ============================================
 
+/// Estado de una secretaria dentro de UN consultorio.
+enum StaffStatus {
+  PENDING // invitada, todavía no acepta
+  ACTIVE
+  INACTIVE
+}
+
 enum UserRole {
   PLATFORM_ADMIN
   DOCTOR
@@ -94,6 +101,7 @@ model Tenant {
 
   doctorProfile        DoctorProfile?
   users                User[]
+  staffMemberships     StaffMembership[]
   schedules            Schedule[]
   scheduleOverrides    ScheduleOverride[]
   appointments         Appointment[]
@@ -251,6 +259,26 @@ model DoctorInsurance {
 }
 
 /// Usuarios del sistema (médicos, secretarias, admin)
+/// En qué consultorios trabaja una secretaria y con qué permisos en cada uno.
+/// Es lo ÚNICO que le da acceso: su User.tenantId solo dice dónde se creó.
+model StaffMembership {
+  id       String @id @default(cuid())
+  userId   String @map("user_id")
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId String @map("tenant_id")
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  status            StaffStatus @default(PENDING)
+  canManageSchedule Boolean     @default(true) @map("can_manage_schedule")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([userId, tenantId])
+  @@index([tenantId])
+  @@map("staff_memberships")
+}
+
 model User {
   id       String  @id @default(cuid())
   tenantId String? @map("tenant_id")
@@ -264,14 +292,20 @@ model User {
   isActive     Boolean   @default(true) @map("is_active")
   lastLoginAt  DateTime? @map("last_login_at")
 
-  // Permiso por-secretaria: ¿puede editar el horario semanal del doctor?
-  // Solo aplica a usuarios con rol SECRETARY (el doctor lo concede al invitarla).
+  /// La puso otra persona (el doctor al crear la cuenta), no su dueña.
+  passwordIsTemporary Boolean   @default(false) @map("password_is_temporary")
+  /// Las sesiones abiertas antes de esta fecha dejan de valer.
+  passwordChangedAt   DateTime? @map("password_changed_at")
+
+  /// EN DESUSO: el permiso es por consultorio (StaffMembership).
   canManageSchedule Boolean @default(true) @map("can_manage_schedule")
 
   refreshToken String? @map("refresh_token") @db.VarChar(500)
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+
+  staffMemberships StaffMembership[]
 
   // Relaciones para Smart Reminders
   appointments        Appointment[]

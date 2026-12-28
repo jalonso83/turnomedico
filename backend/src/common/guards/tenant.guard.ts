@@ -18,7 +18,11 @@ export class TenantGuard implements CanActivate {
 
     // User must belong to a tenant
     if (!user.tenantId) {
-      throw new ForbiddenException('Usuario no asociado a un consultorio');
+      throw new ForbiddenException(
+        user.role === 'SECRETARY'
+          ? 'No tienes acceso a este consultorio. Recarga la página para elegir otro.'
+          : 'Usuario no asociado a un consultorio',
+      );
     }
 
     // Set tenantId on request for downstream use

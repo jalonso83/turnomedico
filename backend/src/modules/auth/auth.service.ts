@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   ConflictException,
   UnauthorizedException,
@@ -11,12 +12,15 @@ import { randomBytes } from 'crypto';
 import { PrismaService } from '../../database/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { isSessionRevoked, sessionCutoff } from './session.util';
 
 interface JwtPayload {
   userId: string;
   tenantId: string;
   role: string;
   email: string;
+  iat?: number;
 }
 
 @Injectable()
@@ -174,6 +178,10 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token inválido');
     }
 
+    if (isSessionRevoked(payload.iat, user.passwordChangedAt)) {
+      throw new UnauthorizedException('Refresh token inválido');
+    }
+
     const tokenMatches = await bcrypt.compare(token, user.refreshToken);
     if (!tokenMatches) {
       throw new UnauthorizedException('Refresh token inválido');
@@ -199,6 +207,41 @@ export class AuthService {
       },
       message: 'Token renovado exitosamente',
     };
+  }
+
+  /** La persona cambia su propia contraseña. Cierra sus demás sesiones. */
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+    });
+
+    // 400 y no 401: un 401 haría que la página crea que venció la sesión.
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+      throw new BadRequestException('La contraseña actual no es correcta');
+    }
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException('Elige una contraseña distinta a la actual');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    const passwordChangedAt = sessionCutoff();
+    const tokens = await this.generateTokens({
+      userId: user.id,
+      tenantId: user.tenantId!,
+      role: user.role,
+      email: user.email,
+    });
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        passwordIsTemporary: false,
+        passwordChangedAt,
+        refreshToken: await bcrypt.hash(tokens.refreshToken, 10),
+      },
+    });
+
+    return { data: tokens, message: 'Contraseña cambiada' };
   }
 
   async requestPatientOtp(phone: string) {

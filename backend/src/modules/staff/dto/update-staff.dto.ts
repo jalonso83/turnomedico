@@ -25,6 +25,6 @@ export class UpdateStaffDto {
   @ApiPropertyOptional({ description: 'Nueva contraseña (reset por el doctor)' })
   @IsOptional()
   @IsString()
-  @MinLength(6)
+  @MinLength(6, { message: 'La contraseña debe tener al menos 6 caracteres' })
   password?: string;
 }
