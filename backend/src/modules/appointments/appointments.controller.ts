@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { AppointmentsService } from './appointments.service';
+import { CloseVisitsDto } from './dto/close-visits.dto';
 import { UpdateStatusDto } from './dto/update-status.dto';
 import { CreateWalkInDto } from './dto/create-walk-in.dto';
 import { AppointmentReasonEnum } from './dto/book-appointment.dto';
@@ -44,6 +45,21 @@ export class AppointmentsController {
   @ApiQuery({ name: 'date', required: false, description: 'YYYY-MM-DD (default: hoy)' })
   async getByDate(@CurrentTenant() tenantId: string, @Query('date') date?: string) {
     return this.appointmentsService.getAppointmentsByDate(tenantId, date);
+  }
+
+  @Get('open')
+  @ApiOperation({
+    summary: 'Visitas sin cerrar de un día, o de todos los días anteriores a hoy',
+  })
+  @ApiQuery({ name: 'date', required: false, description: 'YYYY-MM-DD' })
+  async getOpen(@CurrentTenant() tenantId: string, @Query('date') date?: string) {
+    return this.appointmentsService.getOpenVisits(tenantId, date);
+  }
+
+  @Post('close')
+  @ApiOperation({ summary: 'Cerrar visitas que quedaron abiertas' })
+  async closeOpen(@CurrentTenant() tenantId: string, @Body() dto: CloseVisitsDto) {
+    return this.appointmentsService.closeOpenVisits(tenantId, dto.visits);
   }
 
   @Get('slots')

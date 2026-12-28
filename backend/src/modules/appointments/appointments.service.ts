@@ -9,6 +9,8 @@ import { PrismaService } from '../../database/prisma.service';
 import { findOrCreatePatient } from '../patients/patient-matching';
 import { BookAppointmentDto } from './dto/book-appointment.dto';
 import { CreateWalkInDto } from './dto/create-walk-in.dto';
+import { CloseVisitDto } from './dto/close-visits.dto';
+import { closeVisits, findOpenVisits } from './open-visits';
 import { UpdateStatusDto, AppointmentStatusEnum } from './dto/update-status.dto';
 import {
   dateOnlyUTC,
@@ -19,7 +21,9 @@ import {
 
 // Valid state transitions map
 const VALID_TRANSITIONS: Record<string, string[]> = {
-  PENDING: ['CONFIRMED', 'CANCELLED_PATIENT', 'CANCELLED_DOCTOR', 'NO_SHOW'],
+  // Las reservas públicas entran como PENDING: si el paciente llega sin que
+  // nadie confirmara el día, se le tiene que poder marcar la llegada.
+  PENDING: ['CONFIRMED', 'ARRIVED', 'CANCELLED_PATIENT', 'CANCELLED_DOCTOR', 'NO_SHOW'],
   CONFIRMED: ['ARRIVED', 'CANCELLED_PATIENT', 'CANCELLED_DOCTOR', 'NO_SHOW'],
   ARRIVED: ['IN_PROGRESS', 'CANCELLED_PATIENT', 'CANCELLED_DOCTOR', 'NO_SHOW'],
   IN_PROGRESS: ['COMPLETED', 'CANCELLED_DOCTOR'],
@@ -165,6 +169,21 @@ export class AppointmentsService {
       data: { appointments: data, stats },
       message: 'Agenda del día',
     };
+  }
+
+  async getOpenVisits(tenantId: string, dateStr?: string) {
+    const date = dateStr ? this.parseDate(dateStr) : undefined;
+    return {
+      data: await findOpenVisits(this.prisma, tenantId, date),
+      message: 'Visitas sin cerrar',
+    };
+  }
+
+  async closeOpenVisits(tenantId: string, visits: CloseVisitDto[]) {
+    await this.prisma.$transaction((tx) => closeVisits(tx, tenantId, visits), {
+      timeout: 20000,
+    });
+    return { data: { closed: visits.length }, message: 'Visitas cerradas' };
   }
 
   /** Estados que ya no cuentan para el turno del día. */

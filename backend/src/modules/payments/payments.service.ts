@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { CloseVisitDto } from '../appointments/dto/close-visits.dto';
+import { closeVisits, findOpenVisits } from '../appointments/open-visits';
 import {
   PaymentItemDto,
   PaymentItemKindEnum,
@@ -280,11 +282,18 @@ export class PaymentsService {
    *
    * El valor del cierre no es el reporte, es el congelamiento: sin eso,
    * cualquiera podría editar un cobro de un día ya cuadrado.
+   *
+   * Tampoco se cierra con visitas abiertas: se resuelven en el mismo paso.
    */
   async closeDay(
     tenantId: string,
     userId: string | undefined,
-    dto: { date: string; cashCounted: number; notes?: string },
+    dto: {
+      date: string;
+      cashCounted: number;
+      notes?: string;
+      visits?: CloseVisitDto[];
+    },
   ) {
     const date = this.parseDate(dto.date);
 
@@ -302,6 +311,14 @@ export class PaymentsService {
     }
 
     const closing = await this.prisma.$transaction(async (tx) => {
+      await closeVisits(tx, tenantId, dto.visits ?? [], date);
+      const open = await findOpenVisits(tx, tenantId, date);
+      if (open.length > 0) {
+        throw new ConflictException(
+          `Falta decir cómo terminaron ${open.length} visita(s) del día. Recarga la página y revisa la lista.`,
+        );
+      }
+
       const c = await tx.cashClosing.create({
         data: {
           tenantId,
@@ -324,10 +341,12 @@ export class PaymentsService {
       });
 
       return c;
-    });
+    }, { timeout: 20000 });
 
+    // Se recalcula: una visita que se cerró como "se fue" ya no debe cobro.
+    const { pendingCount } = (await this.getCashSummary(tenantId, dto.date)).data;
     return {
-      data: { ...closing, pendingCount: resumen.pendingCount },
+      data: { ...closing, pendingCount },
       message: 'Caja cerrada',
     };
   }

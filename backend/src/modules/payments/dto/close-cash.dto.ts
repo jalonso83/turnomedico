@@ -1,5 +1,18 @@
-import { IsNumber, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CloseVisitDto } from '../../appointments/dto/close-visits.dto';
 
 export class CloseCashDto {
   @ApiProperty({ example: '2026-08-10' })
@@ -17,4 +30,16 @@ export class CloseCashDto {
   @IsString()
   @MaxLength(500)
   notes?: string;
+
+  @ApiPropertyOptional({
+    type: [CloseVisitDto],
+    description: 'Cómo terminó cada visita del día que seguía abierta',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ArrayUnique((v: CloseVisitDto) => v?.id)
+  @ValidateNested({ each: true })
+  @Type(() => CloseVisitDto)
+  visits?: CloseVisitDto[];
 }
