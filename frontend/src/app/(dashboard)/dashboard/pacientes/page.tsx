@@ -31,7 +31,7 @@ import Pagination from "@/components/Pagination";
 interface HistoryEntry {
   id: string;
   date: string;
-  startTime: string;
+  startTime: string | null;
   status: string;
 }
 
@@ -69,9 +69,10 @@ function PatientList() {
   const loading = loadedKey !== requestKey;
   const [result, setResult] = useState<PatientPage | null>(null);
   const [error, setError] = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // El paciente abierto también va en la dirección: al volver de una consulta
+  // la lista aparece como se dejó.
+  const expandedId = params.get("paciente");
   const [history, setHistory] = useState<Record<string, HistoryEntry[]>>({});
-  const [historyLoading, setHistoryLoading] = useState<string | null>(null);
 
   const patients = result?.patients ?? [];
   const total = result?.total ?? 0;
@@ -92,7 +93,6 @@ function PatientList() {
       .then((data) => {
         if (!current) return;
         setResult(data);
-        setExpandedId(null);
         setError("");
       })
       .catch((err) => {
@@ -141,32 +141,34 @@ function PatientList() {
     showList(query, 1);
   };
 
-  const toggleExpand = async (patientId: string) => {
-    if (expandedId === patientId) {
-      setExpandedId(null);
-      return;
-    }
+  const toggleExpand = (patientId: string) => {
+    const next = new URLSearchParams(params.toString());
+    if (expandedId === patientId) next.delete("paciente");
+    else next.set("paciente", patientId);
+    const qs = next.toString();
+    window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
+  };
 
-    setExpandedId(patientId);
-
-    if (!history[patientId]) {
-      const token = getToken();
-      if (!token) return;
-
-      setHistoryLoading(patientId);
-      try {
-        const data = await dashboard.getPatientHistory(patientId, token);
+  useEffect(() => {
+    const token = getToken();
+    if (!token || !expandedId || history[expandedId]) return;
+    let current = true;
+    dashboard
+      .getPatientHistory(expandedId, token)
+      .then((data) => {
         const entries = Array.isArray(data)
           ? data
           : ((data as { appointments?: HistoryEntry[] })?.appointments ?? []);
-        setHistory((prev) => ({ ...prev, [patientId]: entries as HistoryEntry[] }));
-      } catch {
-        setHistory((prev) => ({ ...prev, [patientId]: [] }));
-      } finally {
-        setHistoryLoading(null);
-      }
-    }
-  };
+        return entries as HistoryEntry[];
+      })
+      .catch(() => [] as HistoryEntry[])
+      .then((entries) => {
+        if (current) setHistory((prev) => ({ ...prev, [expandedId]: entries }));
+      });
+    return () => {
+      current = false;
+    };
+  }, [expandedId, history]);
 
   if (loading && !result) {
     return (
@@ -265,7 +267,7 @@ function PatientList() {
               {patients.map((patient) => {
                 const isExpanded = expandedId === patient.id;
                 const patientHistory = history[patient.id];
-                const isLoadingHistory = historyLoading === patient.id;
+                const isLoadingHistory = isExpanded && !patientHistory;
 
                 return (
                   <Fragment key={patient.id}>
@@ -340,20 +342,33 @@ function PatientList() {
                                 Historial de citas
                               </p>
                               {patientHistory.map((entry) => (
-                                <div
+                                <Link
                                   key={entry.id}
-                                  className="flex items-center gap-4 px-4 py-2.5 bg-white rounded-lg border border-gray-100"
+                                  href={`/dashboard/agenda/${entry.id}?desde=pacientes`}
+                                  className="group flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 bg-white rounded-lg border border-gray-100 hover:border-teal hover:shadow-sm transition-all"
                                 >
                                   <Calendar className="w-4 h-4 text-gray-400" strokeWidth={1.5} />
                                   <span className="text-sm text-gray-700">
                                     {formatCalendarDate(entry.date)}
                                   </span>
-                                  <Clock className="w-3.5 h-3.5 text-gray-400" strokeWidth={1.5} />
-                                  <span className="text-sm text-gray-600">{entry.startTime}</span>
+                                  {entry.startTime && (
+                                    <span className="inline-flex items-center gap-1.5 text-sm text-gray-600">
+                                      <Clock className="w-3.5 h-3.5 text-gray-400" strokeWidth={1.5} />
+                                      {entry.startTime}
+                                    </span>
+                                  )}
                                   <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
                                     {historyStatusLabel(entry.status, entry.date)}
                                   </span>
-                                </div>
+                                  <span
+                                    className={`ml-auto inline-flex items-center gap-1.5 text-sm font-medium group-hover:text-teal-dark ${
+                                      entry.status === "COMPLETED" ? "text-teal" : "text-gray-500"
+                                    }`}
+                                  >
+                                    {entry.status === "COMPLETED" ? "Ver consulta" : "Ver cita"}
+                                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                  </span>
+                                </Link>
                               ))}
                             </div>
                           ) : (

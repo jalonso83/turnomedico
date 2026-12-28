@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import FollowUpModal from "@/components/FollowUpModal";
 import PrescriptionPrint, { PrescriptionDoctor } from "@/components/PrescriptionPrint";
@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
 import { ageFromBirthDate } from "@/lib/dates";
+import { getPatientListPath } from "@/lib/patient-list";
 
 type Tab = "nota" | "vitales" | "receta";
 
@@ -140,6 +141,7 @@ async function loadPrescriptionDoctor(token: string): Promise<PrescriptionDoctor
 export default function AtenderCitaPage() {
   const params = useParams();
   const router = useRouter();
+  const from = useSearchParams().get("desde");
   const appointmentId = params.id as string;
 
   const [tab, setTab] = useState<Tab>("nota");
@@ -435,8 +437,8 @@ export default function AtenderCitaPage() {
       <div className="text-center py-16">
         <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-3" strokeWidth={1.5} />
         <p className="text-sm text-gray-600 mb-4">{error}</p>
-        <Link href="/dashboard" className="text-sm text-teal hover:underline">
-          Volver a la agenda
+        <Link href={from ? getPatientListPath() : "/dashboard"} className="text-sm text-teal hover:underline">
+          {from ? "Volver a pacientes" : "Volver a la agenda"}
         </Link>
       </div>
     );
@@ -444,16 +446,27 @@ export default function AtenderCitaPage() {
 
   if (!record) return null;
 
+  // Se vuelve al sitio desde donde se abrió la consulta.
+  const back =
+    from === "pacientes"
+      ? { href: getPatientListPath(), label: "Pacientes" }
+      : from === "ficha"
+        ? {
+            href: `/dashboard/pacientes/${record.appointment.patient.id}?tab=historial`,
+            label: "Ficha del paciente",
+          }
+        : { href: "/dashboard", label: "Agenda" };
+
   const age = ageFromBirthDate(record.appointment.patient.dateOfBirth);
 
   return (
     <div className="no-print-wrapper">
       <Link
-        href="/dashboard"
+        href={back.href}
         className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-teal mb-4 no-print"
       >
         <ChevronLeft className="w-4 h-4" />
-        Agenda
+        {back.label}
       </Link>
 
       {/* Patient + appointment header */}

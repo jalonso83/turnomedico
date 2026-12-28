@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -98,7 +98,10 @@ function DoctorPatientDetail() {
   const router = useRouter();
   const patientId = params.id as string;
 
-  const [tab, setTab] = useState<Tab>("datos");
+  const searchParams = useSearchParams();
+  const [tab, setTab] = useState<Tab>(
+    searchParams.get("tab") === "historial" ? "historial" : "datos",
+  );
   const [patient, setPatient] = useState<PatientDetail | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -535,7 +538,7 @@ function DoctorPatientDetail() {
               {timeline.map((entry) => (
                 <Link
                   key={entry.appointmentId}
-                  href={`/dashboard/agenda/${entry.appointmentId}`}
+                  href={`/dashboard/agenda/${entry.appointmentId}?desde=ficha`}
                   className="block border border-gray-200 rounded-lg p-4 hover:border-teal hover:shadow-sm transition-all"
                 >
                   <div className="flex items-start justify-between gap-3 mb-2">
