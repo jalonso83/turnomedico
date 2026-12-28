@@ -1,7 +1,7 @@
 "use client";
 
-import { Fragment, useState, useEffect, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { Fragment, Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Users,
@@ -10,34 +10,23 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   ArrowRight,
   Pencil,
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
+import { historyStatusLabel } from "@/lib/appointment-status";
 import { formatCalendarDate } from "@/lib/dates";
-
-interface Patient {
-  id: string;
-  name: string;
-  phone: string;
-  email?: string;
-  lastVisit?: string | null;
-  possibleDuplicate?: string | null;
-  totalAppointments?: number;
-  totalVisits?: number; // legacy fallback
-  tenantPatients?: Array<{
-    createdAt: string;
-  }>;
-  appointments?: Array<{
-    id: string;
-    date: string;
-    startTime: string;
-    status: string;
-  }>;
-}
+import {
+  getPageSize,
+  getPatientSort,
+  PAGE_SIZES,
+  PatientSort,
+  savePageSize,
+  savePatientListQuery,
+  savePatientSort,
+} from "@/lib/patient-list";
+import Pagination from "@/components/Pagination";
 
 interface HistoryEntry {
   id: string;
@@ -46,70 +35,110 @@ interface HistoryEntry {
   status: string;
 }
 
+type PatientPage = Awaited<ReturnType<typeof dashboard.getPatients>>;
+
 export default function PacientesPage() {
+  return (
+    <Suspense>
+      <PatientList />
+    </Suspense>
+  );
+}
+
+function PatientList() {
   const router = useRouter();
-  const [search, setSearch] = useState("");
-  const [patients, setPatients] = useState<Patient[]>([]);
-  const [loading, setLoading] = useState(true);
+  // La página y la búsqueda viven en la dirección: así se conservan al
+  // recargar y al volver de una ficha.
+  const params = useSearchParams();
+  const query = params.get("q") ?? "";
+  const requestedPage = Math.max(Math.trunc(Number(params.get("pagina"))) || 1, 1);
+  const [limit, setLimit] = useState(getPageSize);
+  const [sort, setSort] = useState(getPatientSort);
+
+  const [search, setSearch] = useState(query);
+  const [syncedQuery, setSyncedQuery] = useState(query);
+  if (query !== syncedQuery) {
+    setSyncedQuery(query);
+    setSearch(query);
+  }
+  const searchTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const topRef = useRef<HTMLDivElement>(null);
+
+  const requestKey = JSON.stringify([query, requestedPage, limit, sort]);
+  const [loadedKey, setLoadedKey] = useState("");
+  const loading = loadedKey !== requestKey;
+  const [result, setResult] = useState<PatientPage | null>(null);
   const [error, setError] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [history, setHistory] = useState<Record<string, HistoryEntry[]>>({});
   const [historyLoading, setHistoryLoading] = useState<string | null>(null);
-  const [searchTimeout, setSearchTimeout] = useState<ReturnType<typeof setTimeout> | null>(null);
 
-  const PORPAGINA = 20;
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-
-  const fetchPatients = useCallback(
-    async (query?: string, pagina = 1) => {
-      const token = getToken();
-      if (!token) {
-        router.push("/login");
-        return;
-      }
-
-      try {
-        const data = await dashboard.getPatients(token, query || undefined, pagina, PORPAGINA);
-        const list = Array.isArray(data)
-          ? data
-          : ((data as { patients?: Patient[] })?.patients ?? []);
-        setPatients(list as Patient[]);
-        setTotal((data as { total?: number })?.total ?? list.length);
-        setTotalPages((data as { totalPages?: number })?.totalPages ?? 1);
-        setPage(pagina);
-        setExpandedId(null); // al cambiar de página, cerrar el acordeón abierto
-        setError("");
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Error al cargar pacientes");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [router]
-  );
+  const patients = result?.patients ?? [];
+  const total = result?.total ?? 0;
+  const page = result?.page ?? 1;
+  const totalPages = result?.totalPages ?? 1;
+  const pageSize = result?.limit ?? limit;
 
   useEffect(() => {
-    fetchPatients();
-  }, [fetchPatients]);
+    const token = getToken();
+    if (!token) {
+      router.push("/login");
+      return;
+    }
+    // Si llega tarde la respuesta de una búsqueda anterior, se ignora.
+    let current = true;
+    dashboard
+      .getPatients(token, { search: query.trim(), page: requestedPage, limit, sort })
+      .then((data) => {
+        if (!current) return;
+        setResult(data);
+        setExpandedId(null);
+        setError("");
+      })
+      .catch((err) => {
+        if (current) setError(err instanceof Error ? err.message : "Error al cargar pacientes");
+      })
+      .finally(() => {
+        if (current) setLoadedKey(requestKey);
+      });
+    return () => {
+      current = false;
+    };
+  }, [router, query, requestedPage, limit, sort, requestKey]);
 
-  const irAPagina = (p: number) => {
-    if (p < 1 || p > totalPages || p === page) return;
-    setLoading(true);
-    fetchPatients(search || undefined, p);
+  useEffect(() => savePatientListQuery(params.toString()), [params]);
+  useEffect(() => () => clearTimeout(searchTimeout.current), []);
+
+  const showList = (q: string, pageNumber: number) => {
+    const next = new URLSearchParams();
+    if (q) next.set("q", q);
+    if (pageNumber > 1) next.set("pagina", String(pageNumber));
+    const qs = next.toString();
+    window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
   };
 
+  const goToPage = (p: number) => {
+    showList(query, p);
+    topRef.current?.scrollIntoView({ block: "nearest" });
+  };
+
+  // Una búsqueda, tamaño u orden nuevo siempre arranca en la página 1.
   const handleSearchChange = (value: string) => {
     setSearch(value);
-    if (searchTimeout) clearTimeout(searchTimeout);
-    const timeout = setTimeout(() => {
-      setLoading(true);
-      // Una búsqueda nueva siempre arranca en la página 1: quedarse en la 5
-      // mostraría "sin resultados" aunque los haya.
-      fetchPatients(value, 1);
-    }, 400);
-    setSearchTimeout(timeout);
+    clearTimeout(searchTimeout.current);
+    searchTimeout.current = setTimeout(() => showList(value, 1), 400);
+  };
+
+  const handleLimitChange = (value: number) => {
+    setLimit(value);
+    savePageSize(value);
+    showList(query, 1);
+  };
+
+  const handleSortChange = (value: PatientSort) => {
+    setSort(value);
+    savePatientSort(value);
+    showList(query, 1);
   };
 
   const toggleExpand = async (patientId: string) => {
@@ -139,18 +168,7 @@ export default function PacientesPage() {
     }
   };
 
-  const STATUS_LABELS: Record<string, string> = {
-    COMPLETED: "Completado",
-    CONFIRMED: "Confirmado",
-    CANCELLED_PATIENT: "Cancelado",
-    CANCELLED_DOCTOR: "Cancelado",
-    NO_SHOW: "No asistió",
-    IN_PROGRESS: "En consulta",
-    ARRIVED: "Llegó",
-    PENDING: "Pendiente",
-  };
-
-  if (loading && patients.length === 0) {
+  if (loading && !result) {
     return (
       <div>
         <div className="mb-6">
@@ -190,15 +208,28 @@ export default function PacientesPage() {
       )}
 
       {/* Search */}
-      <div className="relative mb-6">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" strokeWidth={1.5} />
-        <input
-          type="text"
-          placeholder="Buscar por nombre o teléfono..."
-          value={search}
-          onChange={(e) => handleSearchChange(e.target.value)}
-          className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal focus:border-teal outline-none transition-colors"
-        />
+      <div ref={topRef} className="flex flex-wrap items-center gap-3 mb-6">
+        <div className="relative flex-1 min-w-64">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" strokeWidth={1.5} />
+          <input
+            type="text"
+            placeholder="Buscar por nombre o teléfono..."
+            value={search}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal focus:border-teal outline-none transition-colors"
+          />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-gray-600">
+          Ordenar por
+          <select
+            value={sort}
+            onChange={(e) => handleSortChange(e.target.value as PatientSort)}
+            className="border border-gray-300 bg-white rounded-lg px-3 py-3 text-sm text-navy focus:ring-2 focus:ring-teal outline-none"
+          >
+            <option value="recent">Recientes</option>
+            <option value="name">Nombre (A-Z)</option>
+          </select>
+        </label>
       </div>
 
       {/* Table or Empty State */}
@@ -236,18 +267,6 @@ export default function PacientesPage() {
                 const patientHistory = history[patient.id];
                 const isLoadingHistory = historyLoading === patient.id;
 
-                // Derive last visit and total visits from appointments if not directly provided
-                const lastVisit =
-                  patient.lastVisit ||
-                  (patient.appointments && patient.appointments.length > 0
-                    ? patient.appointments[0].date
-                    : null);
-                const totalVisits =
-                  patient.totalAppointments ??
-                  patient.totalVisits ??
-                  patient.appointments?.length ??
-                  0;
-
                 return (
                   <Fragment key={patient.id}>
                     {/* Fila resumen: celdas de tabla reales, para que caigan
@@ -277,12 +296,12 @@ export default function PacientesPage() {
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-1.5 text-sm text-gray-600">
                           <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" strokeWidth={1.5} />
-                          {lastVisit ? formatCalendarDate(lastVisit) : "N/A"}
+                          {patient.lastVisit ? formatCalendarDate(patient.lastVisit) : "N/A"}
                         </div>
                       </td>
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-teal/10 text-teal whitespace-nowrap">
-                          {totalVisits} visitas
+                          {patient.totalAppointments} {patient.totalAppointments === 1 ? "visita" : "visitas"}
                         </span>
                       </td>
                       <td className="px-6 py-4">
@@ -332,7 +351,7 @@ export default function PacientesPage() {
                                   <Clock className="w-3.5 h-3.5 text-gray-400" strokeWidth={1.5} />
                                   <span className="text-sm text-gray-600">{entry.startTime}</span>
                                   <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-                                    {STATUS_LABELS[entry.status] || entry.status}
+                                    {historyStatusLabel(entry.status, entry.date)}
                                   </span>
                                 </div>
                               ))}
@@ -359,47 +378,33 @@ export default function PacientesPage() {
             </tbody>
           </table>
 
-          {/* Paginado. Se muestra el rango y el total para que quede claro que
-              la lista no termina en los 20 que se ven. */}
-          <div className="flex items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-6 py-3">
+          {/* Siempre visible, aunque haya una sola página: así se sabe que la
+              lista tiene límite. */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-6 py-3">
             <p className="text-xs text-gray-600">
-              {total === 0 ? (
-                "Sin pacientes"
-              ) : (
-                <>
-                  Mostrando{" "}
-                  <span className="font-semibold text-navy">
-                    {(page - 1) * PORPAGINA + 1}–{Math.min(page * PORPAGINA, total)}
-                  </span>{" "}
-                  de <span className="font-semibold text-navy">{total}</span>
-                  {total === 1 ? " paciente" : " pacientes"}
-                </>
-              )}
+              Mostrando{" "}
+              <span className="font-semibold text-navy">
+                {(page - 1) * pageSize + 1} a {(page - 1) * pageSize + patients.length}
+              </span>{" "}
+              de <span className="font-semibold text-navy">{total}</span>
+              {total === 1 ? " paciente" : " pacientes"}
             </p>
-
-            {totalPages > 1 && (
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => irAPagina(page - 1)}
-                  disabled={page === 1 || loading}
-                  className="px-2.5 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-white disabled:opacity-35 disabled:hover:bg-transparent"
-                  aria-label="Página anterior"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="px-3 text-xs text-gray-600 tabular-nums">
-                  Página <span className="font-semibold text-navy">{page}</span> de {totalPages}
-                </span>
-                <button
-                  onClick={() => irAPagina(page + 1)}
-                  disabled={page === totalPages || loading}
-                  className="px-2.5 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-white disabled:opacity-35 disabled:hover:bg-transparent"
-                  aria-label="Página siguiente"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+            <label className="flex items-center gap-2 text-xs text-gray-600">
+              Ver
+              <select
+                value={limit}
+                onChange={(e) => handleLimitChange(Number(e.target.value))}
+                className="border border-gray-300 bg-white rounded-lg px-2 py-1.5 text-xs text-navy focus:ring-2 focus:ring-teal outline-none"
+              >
+                {PAGE_SIZES.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+              por página
+            </label>
+            <Pagination page={page} totalPages={totalPages} disabled={loading} onChange={goToPage} />
           </div>
         </div>
       ) : (
@@ -408,12 +413,12 @@ export default function PacientesPage() {
             <Users className="w-10 h-10 text-teal" strokeWidth={1.5} />
           </div>
           <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            {search
+            {query
               ? "No se encontraron pacientes"
               : "Aún no tienes pacientes registrados"}
           </h3>
           <p className="text-sm text-gray-500 max-w-md mx-auto">
-            {search
+            {query
               ? "Intenta con otro nombre o número de teléfono."
               : "Cuando tus pacientes agenden citas o los registres como pacientes sin cita, aparecerán aquí con su historial de visitas."}
           </p>

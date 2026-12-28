@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 import { getToken, dashboard, publicApi } from "@/lib/api";
 import { ageFromBirthDate, formatCalendarDate } from "@/lib/dates";
+import { historyStatusLabel } from "@/lib/appointment-status";
+import { getPatientListPath } from "@/lib/patient-list";
 import DeletePatientModal from "@/components/DeletePatientModal";
 
 interface PatientDetail {
@@ -240,7 +242,7 @@ function DoctorPatientDetail() {
       <div className="text-center py-16">
         <AlertCircle className="w-12 h-12 text-red-400 mx-auto mb-3" strokeWidth={1.5} />
         <p className="text-sm text-gray-600 mb-4">{error}</p>
-        <Link href="/dashboard/pacientes" className="text-sm text-teal hover:underline">
+        <Link href={getPatientListPath()} className="text-sm text-teal hover:underline">
           Volver a pacientes
         </Link>
       </div>
@@ -255,7 +257,7 @@ function DoctorPatientDetail() {
     <div>
       {/* Back link */}
       <Link
-        href="/dashboard/pacientes"
+        href={getPatientListPath()}
         className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-teal mb-4"
       >
         <ChevronLeft className="w-4 h-4" />
@@ -323,7 +325,7 @@ function DoctorPatientDetail() {
           patientId={patientId}
           patientName={patient.name}
           onClose={() => setShowDelete(false)}
-          onDeleted={() => router.replace("/dashboard/pacientes")}
+          onDeleted={() => router.replace(getPatientListPath())}
         />
       )}
 
@@ -784,7 +786,7 @@ function SecretaryPatientBasic() {
   if (error && !patient) {
     return (
       <div className="max-w-2xl">
-        <Link href="/dashboard/pacientes" className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-navy mb-4">
+        <Link href={getPatientListPath()} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-navy mb-4">
           <ChevronLeft className="w-4 h-4" /> Volver a pacientes
         </Link>
         <div className="p-4 rounded-lg border border-red-300 bg-red-50 text-red-700 text-sm">{error}</div>
@@ -794,7 +796,7 @@ function SecretaryPatientBasic() {
 
   return (
     <div className="max-w-2xl">
-      <Link href="/dashboard/pacientes" className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-navy mb-4">
+      <Link href={getPatientListPath()} className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-navy mb-4">
         <ChevronLeft className="w-4 h-4" /> Volver a pacientes
       </Link>
 
@@ -897,7 +899,7 @@ function SecretaryPatientBasic() {
                   {formatCalendarDate(a.date)}
                 </span>
                 {a.startTime && <span className="text-sm text-gray-500">{a.startTime}</span>}
-                <span className="ml-auto text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">{a.status}</span>
+                <span className="ml-auto text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">{historyStatusLabel(a.status, a.date)}</span>
               </div>
             ))}
           </div>

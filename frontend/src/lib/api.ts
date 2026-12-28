@@ -1,3 +1,5 @@
+import type { PatientSort } from "@/lib/patient-list";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000/api/v1";
 
 interface FetchOptions extends RequestInit {
@@ -257,6 +259,15 @@ export interface MeData {
   invitations: Array<{ id: string; officeName: string }>;
 }
 
+export interface PatientListItem {
+  id: string;
+  name: string;
+  phone: string;
+  totalAppointments: number;
+  lastVisit: string | null;
+  possibleDuplicate: string | null;
+}
+
 export interface StaffMember {
   id: string;
   name: string;
@@ -499,11 +510,18 @@ export const dashboard = {
    * frontend no mandaba `page` ni leía `total`, así que el doctor veía los
    * primeros 20 pacientes y ninguna señal de que hubiera más.
    */
-  getPatients: (token: string, search?: string, page = 1, limit = 20) => {
-    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
-    if (search) qs.set("search", search);
+  getPatients: (
+    token: string,
+    params: { search: string; page: number; limit: number; sort: PatientSort },
+  ) => {
+    const qs = new URLSearchParams({
+      page: String(params.page),
+      limit: String(params.limit),
+      sort: params.sort,
+    });
+    if (params.search) qs.set("search", params.search);
     return api<{
-      patients: unknown[];
+      patients: PatientListItem[];
       total: number;
       page: number;
       limit: number;

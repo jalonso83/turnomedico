@@ -16,6 +16,7 @@ import {
   SessionExpiredError,
   setOffice,
 } from "@/lib/api";
+import { clearPatientListQuery } from "@/lib/patient-list";
 import { MeContext } from "@/lib/me-context";
 import ChangePasswordModal from "@/components/ChangePasswordModal";
 import OfficeInvitations from "@/components/OfficeInvitations";
@@ -147,12 +148,14 @@ export default function DashboardLayout({
     clearTokens();
     clearOffice();
     clearReturnPath();
+    clearPatientListQuery();
     router.push("/login");
   };
 
   // Se recarga todo: no debe quedar en pantalla nada del otro consultorio.
   const handleOfficeChange = (id: string) => {
     setOffice(id);
+    clearPatientListQuery();
     window.location.assign("/dashboard");
   };
 
