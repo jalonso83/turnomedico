@@ -73,6 +73,13 @@ interface TimelineEntry {
 const PHONE_LOCKED =
   "No se puede cambiar: el paciente también está registrado en otro consultorio.";
 
+/** Aviso bajo el teléfono: bloqueado, compartido con otros, o nada. */
+function phoneNote(editable: boolean, samePhone: Array<{ name: string }>) {
+  if (!editable) return PHONE_LOCKED;
+  if (samePhone.length === 0) return undefined;
+  return `También lo usa: ${samePhone.map((p) => p.name).join(", ")}`;
+}
+
 type Tab = "datos" | "antecedentes" | "historial";
 
 const REASON_LABEL: Record<string, string> = {
@@ -103,6 +110,7 @@ function DoctorPatientDetail() {
     Partial<PatientDetail> & { insuranceId?: string; affiliateNumber?: string }
   >({});
   const [phoneEditable, setPhoneEditable] = useState(false);
+  const [samePhone, setSamePhone] = useState<Array<{ id: string; name: string }>>([]);
   const [insurances, setInsurances] = useState<Array<{ id: string; name: string }>>([]);
   const [showDelete, setShowDelete] = useState(false);
 
@@ -119,6 +127,7 @@ function DoctorPatientDetail() {
       ]);
       setPatient(data);
       setPhoneEditable(basic.phoneEditable);
+      setSamePhone(basic.samePhone ?? []);
       setForm({
         name: data.name,
         phone: data.phone,
@@ -368,7 +377,7 @@ function DoctorPatientDetail() {
                 className="form-input"
               />
             </FormField>
-            <FormField label="Teléfono" hint={phoneEditable ? undefined : PHONE_LOCKED}>
+            <FormField label="Teléfono" hint={phoneNote(phoneEditable, samePhone)}>
               <input
                 type="tel"
                 value={form.phone ?? ""}
@@ -646,6 +655,7 @@ interface BasicPatient {
   name: string;
   phone: string;
   phoneEditable: boolean;
+  samePhone?: Array<{ id: string; name: string }>;
   cedula: string | null;
   dateOfBirth: string | null;
   gender: string | null;
@@ -816,7 +826,11 @@ function SecretaryPatientBasic() {
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
             <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} disabled={!patient?.phoneEditable} className={`${inputClass} disabled:bg-gray-100 disabled:text-gray-500`} />
-            {!patient?.phoneEditable && <p className="mt-1 text-xs text-gray-500">{PHONE_LOCKED}</p>}
+            {patient && (
+              <p className="mt-1 text-xs text-gray-500">
+                {phoneNote(patient.phoneEditable, patient.samePhone ?? [])}
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Cédula</label>

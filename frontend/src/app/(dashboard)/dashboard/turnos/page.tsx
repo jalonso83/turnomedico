@@ -256,9 +256,10 @@ export default function TurnosPage() {
   };
 
   const mensajePara = (c: AgendaAppointment) =>
-    `Hola ${c.patient.name}, tu cita ${doctorName ? `con ${doctorName} ` : ""}` +
+    `Hola ${c.bookedByName ?? c.patient.name}, ` +
+    `${c.bookedByName ? `la cita de ${c.patient.name}` : "tu cita"} ${doctorName ? `con ${doctorName} ` : ""}` +
     `para el ${fechaLarga(date)} quedó confirmada. ` +
-    `Tu turno es el #${c.queuePosition}. ` +
+    `${c.bookedByName ? "Su" : "Tu"} turno es el #${c.queuePosition}. ` +
     `Detalles: ${typeof window !== "undefined" ? window.location.origin : ""}/cita/${c.id}`;
 
   /**
@@ -450,6 +451,7 @@ export default function TurnosPage() {
                         </span>
                       )}
                       <span className="text-gray-400">{c.patient.phone}</span>
+                      {c.bookedByName && <span>Reservó {c.bookedByName}</span>}
                     </p>
                   </div>
 

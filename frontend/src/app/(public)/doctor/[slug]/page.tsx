@@ -144,6 +144,8 @@ export default function DoctorProfilePage() {
   // Form state
   const [patientName, setPatientName] = useState("");
   const [patientPhone, setPatientPhone] = useState("");
+  const [forOther, setForOther] = useState(false);
+  const [bookedByName, setBookedByName] = useState("");
   const [reason, setReason] = useState<AppointmentReason>("CONSULTATION");
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -222,7 +224,11 @@ export default function DoctorProfilePage() {
     setFormError("");
 
     if (!patientName.trim()) {
-      setFormError("Ingresa tu nombre completo");
+      setFormError(forOther ? "Ingresa el nombre del paciente" : "Ingresa tu nombre completo");
+      return;
+    }
+    if (forOther && !bookedByName.trim()) {
+      setFormError("Ingresa tu nombre");
       return;
     }
     if (!patientPhone.trim()) {
@@ -247,6 +253,7 @@ export default function DoctorProfilePage() {
       const result = await publicApi.bookAppointment(slug, {
         patientName: patientName.trim(),
         patientPhone: patientPhone.trim(),
+        bookedByName: forOther ? bookedByName.trim() : undefined,
         date: formatDateISO(selectedDate),
         reason,
       });
@@ -736,11 +743,37 @@ export default function DoctorProfilePage() {
                   </p>
                 )}
               </div>
+              <fieldset>
+                <legend className="block text-sm font-medium text-gray-700 mb-1.5">
+                  ¿Para quién es la cita?
+                </legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { value: false, label: "Para mí" },
+                    { value: true, label: "Para otra persona" },
+                  ].map((o) => (
+                    <button
+                      key={o.label}
+                      type="button"
+                      aria-pressed={forOther === o.value}
+                      onClick={() => setForOther(o.value)}
+                      className={`px-3 py-3 rounded-lg border-2 text-xs font-medium transition-all ${
+                        forOther === o.value
+                          ? "border-teal bg-teal/5 text-teal"
+                          : "border-gray-200 text-gray-600 hover:border-teal/30"
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                  Nombre completo
+                <label htmlFor="patientName" className="block text-sm font-medium text-gray-700 mb-1.5">
+                  {forOther ? "Nombre completo del paciente" : "Nombre completo"}
                 </label>
                 <input
+                  id="patientName"
                   type="text"
                   value={patientName}
                   onChange={(e) => setPatientName(e.target.value)}
@@ -748,9 +781,24 @@ export default function DoctorProfilePage() {
                   className="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:ring-2 focus:ring-teal focus:border-teal outline-none transition-colors"
                 />
               </div>
+              {forOther && (
+                <div>
+                  <label htmlFor="bookedByName" className="block text-sm font-medium text-gray-700 mb-1.5">
+                    Tu nombre
+                  </label>
+                  <input
+                    id="bookedByName"
+                    type="text"
+                    value={bookedByName}
+                    onChange={(e) => setBookedByName(e.target.value)}
+                    placeholder="Quien recibirá el aviso"
+                    className="w-full border border-gray-300 rounded-lg px-4 py-3 text-sm focus:ring-2 focus:ring-teal focus:border-teal outline-none transition-colors"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                  Número de teléfono
+                  {forOther ? "Tu número de teléfono" : "Número de teléfono"}
                 </label>
                 <input
                   type="tel"

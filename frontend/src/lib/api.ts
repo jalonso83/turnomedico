@@ -181,6 +181,8 @@ export const publicApi = {
     data: {
       patientName: string;
       patientPhone: string;
+      /** Quién reserva, si la cita es para otra persona. */
+      bookedByName?: string;
       date: string;
       reason: "CONSULTATION" | "RESULTS_DELIVERY";
     }
@@ -221,6 +223,8 @@ export interface AgendaAppointment {
   /** null = todavía no se le ha avisado por WhatsApp. */
   notifiedAt: string | null;
   notes: string | null;
+  /** Quién reservó, si no fue el propio paciente. */
+  bookedByName?: string | null;
   patient: { id: string; name: string; phone: string };
 }
 
@@ -350,6 +354,8 @@ export const dashboard = {
 
   createWalkIn: (
     data: {
+      /** Paciente ya registrado que se eligió de la lista. */
+      patientId?: string;
       patientName: string;
       patientPhone: string;
       notes?: string;
@@ -934,6 +940,7 @@ export const dashboard = {
       name: string;
       phone: string;
       phoneEditable: boolean;
+      samePhone: Array<{ id: string; name: string }>;
       email: string | null;
       cedula: string | null;
       dateOfBirth: string | null;
@@ -975,6 +982,12 @@ export const dashboard = {
       body: JSON.stringify(data),
       token,
     }),
+
+  getPatientsByPhone: (phone: string, token: string) =>
+    api<Array<{ id: string; name: string }>>(
+      `/dashboard/patients/by-phone?phone=${encodeURIComponent(phone)}`,
+      { token }
+    ),
 
   checkPatientDeletion: (id: string, token: string) =>
     api<{ canDelete: boolean; reason: string | null; appointments: number }>(

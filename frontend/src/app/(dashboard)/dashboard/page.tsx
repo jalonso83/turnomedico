@@ -63,6 +63,7 @@ interface Appointment {
   reason?: AppointmentReason;
   queuePosition?: number;
   notes?: string;
+  bookedByName?: string | null;
   payment?: { paid: boolean; isCourtesy: boolean; total: number } | null;
 }
 
@@ -103,6 +104,12 @@ export default function AgendaPage() {
   const [showWalkIn, setShowWalkIn] = useState(false);
   const [walkInName, setWalkInName] = useState("");
   const [walkInPhone, setWalkInPhone] = useState("");
+  // Pacientes del consultorio con el teléfono escrito, y el que se eligió.
+  const [walkInMatches, setWalkInMatches] = useState<{
+    phone: string;
+    patients: Array<{ id: string; name: string }>;
+  }>({ phone: "", patients: [] });
+  const [walkInPatientId, setWalkInPatientId] = useState<string | null>(null);
   // El paciente que llega de golpe nunca es un seguimiento: el seguimiento
   // se agenda desde la consulta, con su cita de origen.
   const [walkInReason, setWalkInReason] =
@@ -180,6 +187,26 @@ export default function AgendaPage() {
     }
   };
 
+  useEffect(() => {
+    const token = getToken();
+    if (!token || walkInPhone.replace(/\D/g, "").length < 10) return;
+    let vigente = true;
+    const espera = setTimeout(() => {
+      dashboard
+        .getPatientsByPhone(walkInPhone, token)
+        .then((patients) => vigente && setWalkInMatches({ phone: walkInPhone, patients }))
+        .catch(() => {}); // sin la lista igual se puede registrar por nombre
+    }, 300);
+    return () => {
+      vigente = false;
+      clearTimeout(espera);
+    };
+  }, [walkInPhone]);
+
+  // Solo valen para el teléfono con el que se buscaron.
+  const samePhonePatients =
+    walkInMatches.phone === walkInPhone ? walkInMatches.patients : [];
+
   const handleWalkIn = async () => {
     const token = getToken();
     if (!token) return;
@@ -189,6 +216,7 @@ export default function AgendaPage() {
     try {
       await dashboard.createWalkIn(
         {
+          patientId: walkInPatientId ?? undefined,
           patientName: walkInName.trim(),
           patientPhone: walkInPhone.trim(),
           reason: walkInReason,
@@ -197,6 +225,7 @@ export default function AgendaPage() {
       );
       setWalkInName("");
       setWalkInPhone("");
+      setWalkInPatientId(null);
       setWalkInReason("CONSULTATION");
       setShowWalkIn(false);
       await fetchAgenda();
@@ -353,25 +382,64 @@ export default function AgendaPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Nombre del paciente</label>
-                <input
-                  type="text"
-                  value={walkInName}
-                  onChange={(e) => setWalkInName(e.target.value)}
-                  className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm focus:ring-2 focus:ring-teal focus:border-teal outline-none"
-                  placeholder="Nombre completo"
-                />
-              </div>
-              <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
                 <input
                   type="tel"
                   value={walkInPhone}
-                  onChange={(e) => setWalkInPhone(e.target.value)}
+                  onChange={(e) => {
+                    setWalkInPhone(e.target.value);
+                    if (walkInPatientId) {
+                      setWalkInPatientId(null);
+                      setWalkInName("");
+                    }
+                  }}
                   className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm focus:ring-2 focus:ring-teal focus:border-teal outline-none"
                   placeholder="809-000-0000"
                 />
               </div>
+              {samePhonePatients.length > 0 && (
+                <fieldset>
+                  <legend className="block text-sm font-medium text-gray-700 mb-1">
+                    Ya hay pacientes con ese teléfono. ¿Quién llegó?
+                  </legend>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {[...samePhonePatients, { id: null, name: "Otra persona" }].map((p) => (
+                      <label
+                        key={p.id ?? "otra"}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm cursor-pointer ${
+                          walkInPatientId === p.id
+                            ? "border-teal bg-teal/5 text-navy"
+                            : "border-gray-200 text-gray-600 hover:border-teal/30"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="walkInPatient"
+                          checked={walkInPatientId === p.id}
+                          onChange={() => {
+                            setWalkInPatientId(p.id);
+                            setWalkInName(p.id ? p.name : "");
+                          }}
+                          className="text-teal focus:ring-teal"
+                        />
+                        {p.name}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+              {!walkInPatientId && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Nombre del paciente</label>
+                  <input
+                    type="text"
+                    value={walkInName}
+                    onChange={(e) => setWalkInName(e.target.value)}
+                    className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm focus:ring-2 focus:ring-teal focus:border-teal outline-none"
+                    placeholder="Nombre completo"
+                  />
+                </div>
+              )}
             </div>
             <div className="flex gap-3 mt-5">
               <button
@@ -486,6 +554,9 @@ export default function AgendaPage() {
                     <td className="px-6 py-4">
                       <p className="text-sm font-medium text-gray-900">{appt.patient?.name || "Sin nombre"}</p>
                       <p className="text-xs text-gray-500">{appt.patient?.phone || ""}</p>
+                      {appt.bookedByName && (
+                        <p className="text-xs text-gray-500">Reservó {appt.bookedByName}</p>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       {appt.reason && REASON_CONFIG[appt.reason] ? (

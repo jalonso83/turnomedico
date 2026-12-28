@@ -25,6 +25,7 @@ interface Patient {
   phone: string;
   email?: string;
   lastVisit?: string | null;
+  possibleDuplicate?: string | null;
   totalAppointments?: number;
   totalVisits?: number; // legacy fallback
   tenantPatients?: Array<{
@@ -261,6 +262,11 @@ export default function PacientesPage() {
                     >
                       <td className="px-6 py-4">
                         <p className="text-sm font-medium text-gray-900">{patient.name}</p>
+                        {patient.possibleDuplicate && (
+                          <p className="text-xs text-amber-700 mt-0.5">
+                            Posible duplicado de {patient.possibleDuplicate}
+                          </p>
+                        )}
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-1.5 text-sm text-gray-600">
