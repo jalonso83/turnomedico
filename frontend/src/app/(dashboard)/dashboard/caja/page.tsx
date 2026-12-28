@@ -13,7 +13,8 @@ import {
   CheckCircle,
   Lock,
 } from "lucide-react";
-import { getToken, dashboard } from "@/lib/api";
+import { getToken, dashboard, OpenVisit } from "@/lib/api";
+import OpenVisitsList, { chosenVisits, VisitChoices } from "@/components/OpenVisitsList";
 
 interface DayRow {
   date: string;
@@ -102,6 +103,9 @@ export default function CajaPage() {
   const [counted, setCounted] = useState("");
   const [closeNotes, setCloseNotes] = useState("");
   const [closing, setClosing] = useState(false);
+  const [openVisits, setOpenVisits] = useState<OpenVisit[]>([]);
+  const [visitChoices, setVisitChoices] = useState<VisitChoices>({});
+  const [closeError, setCloseError] = useState("");
 
   const fetchCash = useCallback(async () => {
     const token = getToken();
@@ -151,19 +155,48 @@ export default function CajaPage() {
     if (tab === "historial") fetchRango();
   }, [tab, fetchRango]);
 
+  // La lista se pide al abrir: el día pudo cambiar desde que cargó la página.
+  const abrirCierre = async () => {
+    const token = getToken();
+    if (!token || !data) return;
+    setClosing(true);
+    setError("");
+    try {
+      setOpenVisits(await dashboard.getOpenVisits(token, date));
+      setVisitChoices({});
+      setCloseError("");
+      setCounted(String(data.cashTotal));
+      setShowClose(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo abrir el cierre");
+    } finally {
+      setClosing(false);
+    }
+  };
+
+  const chosen = chosenVisits(openVisits, visitChoices);
+  const unresolved = openVisits.length - chosen.length;
+  // Atendidos sin cobro: los ya cerrados más los que se cierran como atendidos.
+  const openIds = new Set(openVisits.map((v) => v.id));
+  const attendedIds = new Set(chosen.filter((c) => c.outcome === "ATTENDED").map((c) => c.id));
+  const unpaidCount = data
+    ? data.pending.filter((p) => !openIds.has(p.appointmentId)).length +
+      openVisits.filter((v) => !v.paid && attendedIds.has(v.id)).length
+    : 0;
+
   const cerrarCaja = async () => {
     const token = getToken();
     if (!token || !data) return;
     const monto = Number(counted);
     if (Number.isNaN(monto) || monto < 0) {
-      setError("Escribe el efectivo contado");
+      setCloseError("Escribe el efectivo contado");
       return;
     }
     setClosing(true);
-    setError("");
+    setCloseError("");
     try {
       await dashboard.closeCash(
-        { date, cashCounted: monto, notes: closeNotes.trim() || undefined },
+        { date, cashCounted: monto, notes: closeNotes.trim() || undefined, visits: chosen },
         token,
       );
       setShowClose(false);
@@ -171,7 +204,7 @@ export default function CajaPage() {
       setCloseNotes("");
       await fetchCash();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo cerrar la caja");
+      setCloseError(err instanceof Error ? err.message : "No se pudo cerrar la caja");
     } finally {
       setClosing(false);
     }
@@ -275,8 +308,9 @@ export default function CajaPage() {
             !isSecretary && (data.paidCount > 0 || data.courtesyCount > 0) && (
               <div className="mb-5 flex justify-end">
                 <button
-                  onClick={() => { setCounted(String(data.cashTotal)); setShowClose(true); }}
-                  className="bg-navy text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-navy-dark flex items-center gap-2"
+                  onClick={abrirCierre}
+                  disabled={closing}
+                  className="disabled:opacity-60 bg-navy text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-navy-dark flex items-center gap-2"
                 >
                   <Lock className="w-4 h-4" strokeWidth={1.5} /> Cerrar caja del día
                 </button>
@@ -509,9 +543,27 @@ export default function CajaPage() {
       {/* Modal de cierre */}
       {showClose && data && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-sm">
+          <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-navy mb-1">Cerrar caja</h3>
             <p className="text-sm text-gray-500 mb-4">{date}</p>
+
+            {openVisits.length > 0 && (
+              <div className="mb-4">
+                <p className="text-sm font-medium text-gray-700">
+                  {openVisits.length === 1
+                    ? "Queda 1 visita sin cerrar"
+                    : `Quedan ${openVisits.length} visitas sin cerrar`}
+                </p>
+                <p className="text-xs text-gray-500 mb-2">
+                  Revisa cómo terminó cada una. Se guardan al cerrar la caja.
+                </p>
+                <OpenVisitsList
+                  visits={openVisits}
+                  choices={visitChoices}
+                  onChange={setVisitChoices}
+                />
+              </div>
+            )}
 
             <div className="rounded-lg bg-gray-50 border border-gray-100 px-3 py-2.5 mb-4 text-sm">
               <div className="flex justify-between">
@@ -536,11 +588,13 @@ export default function CajaPage() {
                 : `${diferencia > 0 ? "Sobra" : "Falta"} ${money(Math.abs(diferencia))}`}
             </p>
 
-            {data.pendingCount > 0 && (
+            {unpaidCount > 0 && (
               <p className="mt-3 text-xs text-amber-700 flex items-start gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                Quedan {data.pendingCount} pacientes atendidos sin cobrar. Si cierras, no podrás
-                registrarles el cobro sin reabrir el día.
+                {unpaidCount === 1
+                  ? "Queda 1 paciente atendido sin cobrar."
+                  : `Quedan ${unpaidCount} pacientes atendidos sin cobrar.`}{" "}
+                Si cierras, no podrás registrar el cobro sin reabrir el día.
               </p>
             )}
 
@@ -553,6 +607,15 @@ export default function CajaPage() {
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-teal"
             />
 
+            {closeError && (
+              <p role="alert" className="mt-3 text-sm text-red-600">{closeError}</p>
+            )}
+            {unresolved > 0 && (
+              <p className="mt-3 text-sm text-amber-700">
+                Falta elegir cómo {unresolved === 1 ? "terminó 1 visita" : `terminaron ${unresolved} visitas`}.
+              </p>
+            )}
+
             <div className="flex gap-3 mt-5">
               <button
                 onClick={() => setShowClose(false)}
@@ -562,7 +625,7 @@ export default function CajaPage() {
               </button>
               <button
                 onClick={cerrarCaja}
-                disabled={closing}
+                disabled={closing || unresolved > 0}
                 className="flex-1 bg-navy text-white py-2.5 rounded-lg text-sm font-medium hover:bg-navy-dark disabled:opacity-60 flex items-center justify-center gap-2"
               >
                 {closing && <Loader2 className="w-4 h-4 animate-spin" />}

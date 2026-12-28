@@ -259,6 +259,21 @@ export interface MeData {
   invitations: Array<{ id: string; officeName: string }>;
 }
 
+/** ATTENDED: atendida. LEFT: llegó y se fue sin consulta. */
+export type VisitOutcome = "ATTENDED" | "LEFT" | "NO_SHOW";
+
+/** Cita de hoy o de antes a la que nadie le puso un final. */
+export interface OpenVisit {
+  id: string;
+  date: string;
+  status: "PENDING" | "CONFIRMED" | "ARRIVED" | "IN_PROGRESS";
+  patientName: string;
+  paid: boolean;
+  options: VisitOutcome[];
+  /** null: hay que elegir. */
+  suggested: VisitOutcome | null;
+}
+
 export interface PatientListItem {
   id: string;
   name: string;
@@ -416,6 +431,17 @@ export const dashboard = {
     api(`/dashboard/appointments/${id}/status`, {
       method: "PUT",
       body: JSON.stringify({ status }),
+      token,
+    }),
+
+  /** Las de un día, o las de todos los días anteriores a hoy. */
+  getOpenVisits: (token: string, date?: string) =>
+    api<OpenVisit[]>(`/dashboard/appointments/open${date ? `?date=${date}` : ""}`, { token }),
+
+  closeVisits: (visits: Array<{ id: string; outcome: VisitOutcome }>, token: string) =>
+    api("/dashboard/appointments/close", {
+      method: "POST",
+      body: JSON.stringify({ visits }),
       token,
     }),
 
@@ -839,7 +865,12 @@ export const dashboard = {
 
   /** Cierra la caja. Bloquea la edición de los cobros de ese día. Solo doctor. */
   closeCash: (
-    data: { date: string; cashCounted: number; notes?: string },
+    data: {
+      date: string;
+      cashCounted: number;
+      notes?: string;
+      visits?: Array<{ id: string; outcome: VisitOutcome }>;
+    },
     token: string,
   ) =>
     api<{ id: string; difference: number; pendingCount: number }>(

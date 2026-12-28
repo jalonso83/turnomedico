@@ -19,6 +19,7 @@ import {
   Banknote,
   Repeat,
 } from "lucide-react";
+import OpenVisitsNotice from "@/components/OpenVisitsNotice";
 import PaymentModal from "@/components/PaymentModal";
 
 type AppointmentReason = "CONSULTATION" | "RESULTS_DELIVERY" | "FOLLOW_UP";
@@ -334,6 +335,8 @@ export default function AgendaPage() {
           </button>
         </div>
       </div>
+
+      <OpenVisitsNotice />
 
       {/* Error message */}
       {error && (
