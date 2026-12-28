@@ -26,6 +26,7 @@ import {
   CalendarPlus,
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
+import { ageFromBirthDate, formatCalendarDate } from "@/lib/dates";
 
 type Tab = "nota" | "vitales" | "receta";
 
@@ -110,16 +111,6 @@ const emptyRxItem = (): RxItem => ({
   instructions: "",
 });
 
-function calcAge(dob: string | null): number | null {
-  if (!dob) return null;
-  const b = new Date(dob);
-  const now = new Date();
-  let age = now.getFullYear() - b.getFullYear();
-  const m = now.getMonth() - b.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < b.getDate())) age--;
-  return age >= 0 ? age : null;
-}
-
 function calcBmi(weight: string, height: string): { bmi: number; label: string; color: string } | null {
   const w = parseFloat(weight);
   const h = parseFloat(height);
@@ -135,11 +126,9 @@ function calcBmi(weight: string, height: string): { bmi: number; label: string; 
 }
 
 function formatDate(d: string) {
-  try {
-    return new Date(d).toLocaleDateString("es-DO", {
-      weekday: "long", year: "numeric", month: "long", day: "numeric",
-    });
-  } catch { return d; }
+  return formatCalendarDate(d, {
+    weekday: "long", year: "numeric", month: "long", day: "numeric",
+  });
 }
 
 export default function AtenderCitaPage() {
@@ -421,7 +410,7 @@ export default function AtenderCitaPage() {
 
   if (!record) return null;
 
-  const age = calcAge(record.appointment.patient.dateOfBirth);
+  const age = ageFromBirthDate(record.appointment.patient.dateOfBirth);
 
   return (
     <div className="no-print-wrapper">
@@ -893,7 +882,7 @@ function PrintableReceta({
   items: RxItem[];
   notes: string;
 }) {
-  const age = calcAge(patient.dateOfBirth);
+  const age = ageFromBirthDate(patient.dateOfBirth);
   return (
     <div style={{ padding: "1.5cm", fontFamily: "Georgia, serif", color: "#111", maxWidth: "21cm" }}>
       <h1 style={{ textAlign: "center", borderBottom: "2px solid #111", paddingBottom: 8, marginBottom: 16, fontSize: 18 }}>

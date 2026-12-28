@@ -24,6 +24,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { getToken, dashboard, publicApi } from "@/lib/api";
+import { ageFromBirthDate, formatCalendarDate } from "@/lib/dates";
 import DeletePatientModal from "@/components/DeletePatientModal";
 
 interface PatientDetail {
@@ -80,26 +81,7 @@ const REASON_LABEL: Record<string, string> = {
 };
 
 function formatDate(d?: string | null) {
-  if (!d) return "—";
-  try {
-    return new Date(d).toLocaleDateString("es-DO", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return d;
-  }
-}
-
-function calculateAge(dob?: string | null): number | null {
-  if (!dob) return null;
-  const birth = new Date(dob);
-  const now = new Date();
-  let age = now.getFullYear() - birth.getFullYear();
-  const m = now.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age--;
-  return age >= 0 ? age : null;
+  return d ? formatCalendarDate(d) : "—";
 }
 
 function DoctorPatientDetail() {
@@ -258,7 +240,7 @@ function DoctorPatientDetail() {
 
   if (!patient) return null;
 
-  const age = calculateAge(patient.dateOfBirth);
+  const age = ageFromBirthDate(patient.dateOfBirth);
 
   return (
     <div>
@@ -898,7 +880,7 @@ function SecretaryPatientBasic() {
               <div key={a.id} className="flex items-center gap-3 px-4 py-2.5 bg-gray-50 rounded-lg">
                 <Calendar className="w-4 h-4 text-gray-400" strokeWidth={1.5} />
                 <span className="text-sm text-gray-700">
-                  {new Date(a.date).toLocaleDateString("es-DO", { year: "numeric", month: "short", day: "numeric" })}
+                  {formatCalendarDate(a.date)}
                 </span>
                 {a.startTime && <span className="text-sm text-gray-500">{a.startTime}</span>}
                 <span className="ml-auto text-xs font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">{a.status}</span>

@@ -17,6 +17,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
+import { formatCalendarDate } from "@/lib/dates";
 
 interface Patient {
   id: string;
@@ -134,18 +135,6 @@ export default function PacientesPage() {
       } finally {
         setHistoryLoading(null);
       }
-    }
-  };
-
-  const formatDate = (dateStr: string) => {
-    try {
-      return new Date(dateStr).toLocaleDateString("es-DO", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-    } catch {
-      return dateStr;
     }
   };
 
@@ -282,7 +271,7 @@ export default function PacientesPage() {
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-1.5 text-sm text-gray-600">
                           <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" strokeWidth={1.5} />
-                          {lastVisit ? formatDate(lastVisit) : "N/A"}
+                          {lastVisit ? formatCalendarDate(lastVisit) : "N/A"}
                         </div>
                       </td>
                       <td className="px-6 py-4">
@@ -332,7 +321,7 @@ export default function PacientesPage() {
                                 >
                                   <Calendar className="w-4 h-4 text-gray-400" strokeWidth={1.5} />
                                   <span className="text-sm text-gray-700">
-                                    {formatDate(entry.date)}
+                                    {formatCalendarDate(entry.date)}
                                   </span>
                                   <Clock className="w-3.5 h-3.5 text-gray-400" strokeWidth={1.5} />
                                   <span className="text-sm text-gray-600">{entry.startTime}</span>
