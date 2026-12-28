@@ -10,14 +10,25 @@ export async function api<T>(
 ): Promise<T> {
   const { token, headers, ...rest } = options;
 
-  const res = await fetch(`${API_URL}${endpoint}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-    ...rest,
-  });
+  const send = (accessToken?: string) =>
+    fetch(`${API_URL}${endpoint}`, {
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...headers,
+      },
+      ...rest,
+    });
+
+  let res = await send(token);
+
+  // Un 401 con token significa que el token venció: se renueva y se repite.
+  // Repetir es seguro incluso al guardar, porque el servidor rechazó la
+  // petición antes de ejecutarla.
+  if (res.status === 401 && token) {
+    res = await send(await renewAccessToken(token));
+    if (res.status === 401) expireSession();
+  }
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ message: "Error del servidor" }));
@@ -44,6 +55,84 @@ export function setTokens(accessToken: string, refreshToken: string): void {
 export function clearTokens(): void {
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");
+}
+
+// ── Renovación de la sesión ────────────────────────────────────
+const RETURN_PATH_KEY = "turnomedico_volver_a";
+
+/** La sesión terminó de verdad: ya se está enviando a la persona al login. */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super("Tu sesión venció. Inicia sesión de nuevo.");
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** Página donde venció la sesión, o null si se llegó al login por otra vía. */
+export function getReturnPath(): string | null {
+  if (typeof window === "undefined") return null;
+  return sessionStorage.getItem(RETURN_PATH_KEY);
+}
+
+export function clearReturnPath(): void {
+  sessionStorage.removeItem(RETURN_PATH_KEY);
+}
+
+function expireSession(): never {
+  clearTokens();
+  // Varias peticiones pueden vencer a la vez: solo la primera redirige.
+  if (window.location.pathname !== "/login") {
+    sessionStorage.setItem(
+      RETURN_PATH_KEY,
+      window.location.pathname + window.location.search
+    );
+    window.location.replace("/login");
+  }
+  throw new SessionExpiredError();
+}
+
+let renewal: Promise<string> | null = null;
+
+/** Las peticiones simultáneas de esta pestaña comparten una sola renovación. */
+function renewAccessToken(expiredToken: string): Promise<string> {
+  renewal ??= withRenewalLock(() => requestNewToken(expiredToken)).finally(() => {
+    renewal = null;
+  });
+  return renewal;
+}
+
+/** Las pestañas se turnan, para que dos no renueven con el mismo token. */
+async function withRenewalLock(task: () => Promise<string>): Promise<string> {
+  if (!navigator.locks) return task();
+  return await navigator.locks.request("turnomedico-renovar-sesion", task);
+}
+
+async function requestNewToken(expiredToken: string): Promise<string> {
+  // Otra petición u otra pestaña pudo haber renovado mientras se esperaba.
+  const current = getToken();
+  if (current && current !== expiredToken) return current;
+
+  const refreshToken = localStorage.getItem("refreshToken");
+  if (!refreshToken) expireSession();
+
+  const res = await fetch(`${API_URL}/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken }),
+  });
+  if (res.status === 400 || res.status === 401 || res.status === 403) {
+    expireSession();
+  }
+  // Una caída del servidor no es una sesión vencida: no se saca a la persona.
+  if (!res.ok) {
+    throw new Error("No se pudo conectar con el servidor. Intenta de nuevo.");
+  }
+
+  const { data } = await res.json();
+  // Si cerró sesión mientras se renovaba, no se le vuelve a abrir.
+  if (localStorage.getItem("refreshToken") !== refreshToken) expireSession();
+  setTokens(data.accessToken, data.refreshToken);
+  return data.accessToken;
 }
 
 // ── Auth endpoints ─────────────────────────────────────────────

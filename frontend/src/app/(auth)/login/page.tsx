@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { auth, setTokens } from "@/lib/api";
+import { auth, clearReturnPath, getReturnPath, setTokens } from "@/lib/api";
 import { Eye, EyeOff } from "lucide-react";
+
+const noSubscription = () => () => {};
 
 export default function LoginPage() {
   const router = useRouter();
@@ -14,6 +16,8 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // Solo tiene valor cuando se llegó aquí porque venció la sesión.
+  const returnPath = useSyncExternalStore(noSubscription, getReturnPath, () => null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,7 +32,8 @@ export default function LoginPage() {
     try {
       const data = await auth.login(email, password);
       setTokens(data.accessToken, data.refreshToken);
-      router.push("/dashboard");
+      clearReturnPath();
+      router.push(returnPath ?? "/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al iniciar sesión. Intenta de nuevo.");
     } finally {
@@ -59,6 +64,15 @@ export default function LoginPage() {
             Acceso al panel del consultorio
           </p>
         </div>
+
+        {returnPath && !error && (
+          <div
+            role="status"
+            className="mb-4 p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-sm"
+          >
+            Tu sesión venció. Inicia sesión de nuevo para volver a donde estabas.
+          </div>
+        )}
 
         {/* Error message */}
         {error && (

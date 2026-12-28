@@ -4,7 +4,13 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { clearTokens, getToken, dashboard } from "@/lib/api";
+import {
+  clearReturnPath,
+  clearTokens,
+  dashboard,
+  getToken,
+  SessionExpiredError,
+} from "@/lib/api";
 import {
   Calendar,
   Users,
@@ -71,6 +77,7 @@ export default function DashboardLayout({
   const [tenant, setTenant] = useState<TenantData | null>(null);
   const [me, setMe] = useState<MeData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     const token = getToken();
@@ -84,9 +91,10 @@ export default function DashboardLayout({
         setTenant(tenantData as TenantData);
         setMe(meData as MeData);
       })
-      .catch(() => {
-        clearTokens();
-        router.push("/login");
+      .catch((err) => {
+        // Si la sesión venció, api() ya está enviando al login. Cualquier otra
+        // falla (servidor caído, sin internet) no debe cerrar la sesión.
+        if (!(err instanceof SessionExpiredError)) setLoadFailed(true);
       })
       .finally(() => setLoading(false));
   }, [router]);
@@ -101,6 +109,7 @@ export default function DashboardLayout({
 
   const handleLogout = () => {
     clearTokens();
+    clearReturnPath();
     router.push("/login");
   };
 
@@ -208,7 +217,24 @@ export default function DashboardLayout({
         </header>
 
         {/* Page content */}
-        <main className="area-imprimible flex-1 p-6">{children}</main>
+        <main className="area-imprimible flex-1 p-6">
+          {loadFailed ? (
+            <div className="max-w-md mx-auto mt-16 text-center">
+              <p className="font-semibold text-navy">No se pudo conectar con el servidor</p>
+              <p className="text-sm text-gray-500 mt-1">
+                Tu sesión sigue abierta. Revisa tu conexión e intenta de nuevo.
+              </p>
+              <button
+                onClick={() => window.location.reload()}
+                className="mt-4 px-4 py-2 bg-navy text-white rounded-lg text-sm font-semibold hover:bg-navy-dark transition-colors"
+              >
+                Reintentar
+              </button>
+            </div>
+          ) : (
+            children
+          )}
+        </main>
       </div>
     </div>
   );
