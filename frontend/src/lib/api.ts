@@ -15,6 +15,7 @@ export async function api<T>(
       headers: {
         "Content-Type": "application/json",
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        ...(accessToken && getOffice() ? { "X-Consultorio": getOffice()! } : {}),
         ...headers,
       },
       ...rest,
@@ -55,6 +56,29 @@ export function setTokens(accessToken: string, refreshToken: string): void {
 export function clearTokens(): void {
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");
+}
+
+// ── Consultorio elegido (secretaria con varios médicos) ────────
+const OFFICE_KEY = "turnomedico_consultorio";
+
+/** Es por pestaña: puede tener un médico distinto abierto en cada una. */
+export function getOffice(): string | null {
+  if (typeof window === "undefined") return null;
+  return sessionStorage.getItem(OFFICE_KEY);
+}
+
+/** El último que usó, para las pestañas nuevas. */
+export function getLastOffice(): string | null {
+  return localStorage.getItem(OFFICE_KEY);
+}
+
+export function setOffice(id: string): void {
+  sessionStorage.setItem(OFFICE_KEY, id);
+  localStorage.setItem(OFFICE_KEY, id);
+}
+
+export function clearOffice(): void {
+  sessionStorage.removeItem(OFFICE_KEY);
 }
 
 // ── Renovación de la sesión ────────────────────────────────────
@@ -156,6 +180,13 @@ export const auth = {
       body: JSON.stringify(data),
     }),
 
+  changePassword: (currentPassword: string, newPassword: string, token: string) =>
+    api<{ accessToken: string; refreshToken: string }>("/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+      token,
+    }),
+
   refresh: (refreshToken: string) =>
     api<{ accessToken: string; refreshToken: string }>("/auth/refresh", {
       method: "POST",
@@ -212,6 +243,30 @@ export const publicApi = {
 
 // ── Dashboard endpoints (require auth) ─────────────────────────
 /** Cita tal como la devuelve la agenda del dashboard. */
+export interface MeData {
+  id: string;
+  name: string;
+  email: string;
+  role: "DOCTOR" | "SECRETARY" | "PLATFORM_ADMIN";
+  canManageSchedule: boolean;
+  /** La contraseña se la puso el médico al crear la cuenta. */
+  passwordIsTemporary: boolean;
+  /** Solo secretarias: consultorios donde trabaja e invitaciones por aceptar. */
+  offices: Array<{ id: string; name: string; canManageSchedule: boolean }>;
+  invitations: Array<{ id: string; officeName: string }>;
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  /** PENDING: invitada, todavía no acepta. */
+  status: "PENDING" | "ACTIVE" | "INACTIVE";
+  isActive: boolean;
+  canManageSchedule: boolean;
+}
+
 export interface AgendaAppointment {
   id: string;
   date: string;
@@ -809,29 +864,35 @@ export const dashboard = {
 
   // ── Usuario logueado (rol + permisos) ─────────────────────
   getMe: (token: string) =>
-    api<{
-      id: string;
-      name: string;
-      email: string;
-      role: "DOCTOR" | "SECRETARY" | "PLATFORM_ADMIN";
-      canManageSchedule: boolean;
-    }>("/dashboard/me", { token }),
+    api<MeData>("/dashboard/me", { token }),
 
   // ── Staff / Secretarias (solo el doctor) ──────────────────
-  getStaff: (token: string) =>
-    api<
-      Array<{
-        id: string;
-        name: string;
-        email: string;
-        phone: string | null;
-        role: string;
-        isActive: boolean;
-        canManageSchedule: boolean;
-        lastLoginAt: string | null;
-        createdAt: string;
-      }>
-    >("/dashboard/staff", { token }),
+  getStaff: (token: string) => api<StaffMember[]>("/dashboard/staff", { token }),
+
+  checkStaffEmail: (email: string, token: string) =>
+    api<{ hasAccount: boolean }>(
+      `/dashboard/staff/check-email?email=${encodeURIComponent(email)}`,
+      { token },
+    ),
+
+  inviteStaff: (
+    data: { email: string; canManageSchedule: boolean },
+    token: string,
+  ) =>
+    api("/dashboard/staff/invitations", {
+      method: "POST",
+      body: JSON.stringify(data),
+      token,
+    }),
+
+  acceptInvitation: (id: string, token: string) =>
+    api<{ officeId: string }>(`/dashboard/me/invitations/${id}/accept`, {
+      method: "POST",
+      token,
+    }),
+
+  rejectInvitation: (id: string, token: string) =>
+    api(`/dashboard/me/invitations/${id}`, { method: "DELETE", token }),
 
   createStaff: (
     data: {

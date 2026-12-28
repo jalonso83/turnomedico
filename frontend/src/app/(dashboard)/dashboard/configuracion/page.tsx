@@ -14,17 +14,9 @@ import {
   Loader2,
   CalendarClock,
   Power,
+  KeyRound,
 } from "lucide-react";
-import { getToken, dashboard } from "@/lib/api";
-
-interface Staff {
-  id: string;
-  name: string;
-  email: string;
-  phone: string | null;
-  isActive: boolean;
-  canManageSchedule: boolean;
-}
+import { getToken, dashboard, StaffMember as Staff } from "@/lib/api";
 
 interface OfficeConfig {
   displayName: string;
@@ -69,6 +61,10 @@ export default function ConfiguracionPage() {
     password: "",
     canManageSchedule: true,
   });
+  // Si el correo escrito ya tiene cuenta. null = todavía no se ha revisado.
+  const [hasAccount, setHasAccount] = useState<boolean | null>(null);
+  // Secretaria a la que se le está poniendo una contraseña nueva.
+  const [resetting, setResetting] = useState<{ id: string; password: string } | null>(null);
   const [creatingStaff, setCreatingStaff] = useState(false);
   const [staffError, setStaffError] = useState("");
   const [staffMsg, setStaffMsg] = useState("");
@@ -159,15 +155,31 @@ export default function ConfiguracionPage() {
     }
   };
 
-  const handleCreateStaff = async () => {
+  const showStaffError = (err: unknown, fallback: string) => {
+    setStaffMsg("");
+    setStaffError(err instanceof Error ? err.message : fallback);
+  };
+
+  const showStaffMsg = (msg: string) => {
+    setStaffError("");
+    setStaffMsg(msg);
+  };
+
+  /** Un solo botón: revisa el correo, y luego crea la cuenta o invita. */
+  const handleAddStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
     const token = getToken();
     if (!token) {
       router.push("/login");
       return;
     }
-    if (!newStaff.name.trim() || !newStaff.email.trim() || newStaff.password.length < 6) {
-      setStaffError("Completa nombre, correo y una contraseña de al menos 6 caracteres");
-      setTimeout(() => setStaffError(""), 5000);
+    const email = newStaff.email.trim();
+    if (!email) {
+      showStaffError(null, "Escribe el correo de tu secretaria");
+      return;
+    }
+    if (hasAccount === false && (!newStaff.name.trim() || newStaff.password.length < 6)) {
+      showStaffError(null, "Completa el nombre y una contraseña de al menos 6 caracteres");
       return;
     }
 
@@ -175,39 +187,71 @@ export default function ConfiguracionPage() {
     setStaffError("");
     setStaffMsg("");
     try {
-      await dashboard.createStaff(
-        {
-          name: newStaff.name.trim(),
-          email: newStaff.email.trim(),
-          password: newStaff.password,
-          canManageSchedule: newStaff.canManageSchedule,
-        },
-        token,
-      );
-      setStaffMsg("Secretaria creada. Entrégale su correo y contraseña temporal.");
+      if (hasAccount === null) {
+        setHasAccount((await dashboard.checkStaffEmail(email, token)).hasAccount);
+        return;
+      }
+      if (hasAccount) {
+        await dashboard.inviteStaff(
+          { email, canManageSchedule: newStaff.canManageSchedule },
+          token,
+        );
+        showStaffMsg("Invitación enviada. Avísale que entre a TurnoMedico para aceptarla.");
+      } else {
+        await dashboard.createStaff(
+          {
+            name: newStaff.name.trim(),
+            email,
+            password: newStaff.password,
+            canManageSchedule: newStaff.canManageSchedule,
+          },
+          token,
+        );
+        showStaffMsg("Secretaria creada. Entrégale su correo y contraseña temporal.");
+      }
       setNewStaff({ name: "", email: "", password: "", canManageSchedule: true });
+      setHasAccount(null);
       await reloadStaff(token);
-      setTimeout(() => setStaffMsg(""), 5000);
     } catch (err) {
-      setStaffError(err instanceof Error ? err.message : "Error al crear secretaria");
-      setTimeout(() => setStaffError(""), 5000);
+      showStaffError(err, "No se pudo agregar la secretaria");
     } finally {
       setCreatingStaff(false);
     }
   };
 
-  const handleToggleSchedule = async (s: Staff) => {
+  const changeStaff = async (change: (token: string) => Promise<unknown>, done = "") => {
     const token = getToken();
-    if (!token) return;
-    await dashboard.updateStaff(s.id, { canManageSchedule: !s.canManageSchedule }, token);
-    await reloadStaff(token);
+    if (!token) return false;
+    try {
+      await change(token);
+      showStaffMsg(done);
+      await reloadStaff(token);
+      return true;
+    } catch (err) {
+      showStaffError(err, "No se pudo guardar el cambio");
+      return false;
+    }
   };
 
-  const handleToggleActive = async (s: Staff) => {
-    const token = getToken();
-    if (!token) return;
-    await dashboard.updateStaff(s.id, { isActive: !s.isActive }, token);
-    await reloadStaff(token);
+  const handleToggleSchedule = (s: Staff) =>
+    changeStaff((token) =>
+      dashboard.updateStaff(s.id, { canManageSchedule: !s.canManageSchedule }, token),
+    );
+
+  const handleToggleActive = (s: Staff) =>
+    changeStaff((token) => dashboard.updateStaff(s.id, { isActive: !s.isActive }, token));
+
+  const handleCancelInvitation = (s: Staff) =>
+    changeStaff((token) => dashboard.deleteStaff(s.id, token), "Invitación cancelada");
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetting) return;
+    const saved = await changeStaff(
+      (token) => dashboard.updateStaff(resetting.id, { password: resetting.password }, token),
+      "Contraseña cambiada. Entrégasela a tu secretaria.",
+    );
+    if (saved) setResetting(null);
   };
 
   const planName =
@@ -392,14 +436,19 @@ export default function ConfiguracionPage() {
               {staff.map((sec) => (
                 <div
                   key={sec.id}
-                  className={`flex items-center justify-between px-4 py-3 rounded-lg border ${
-                    sec.isActive ? "bg-gray-50 border-gray-100" : "bg-gray-50/50 border-gray-100 opacity-60"
+                  className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-lg border ${
+                    sec.status !== "INACTIVE" ? "bg-gray-50 border-gray-100" : "bg-gray-50/50 border-gray-100 opacity-60"
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium text-gray-900 truncate">{sec.name}</p>
-                      {!sec.isActive && (
+                      {sec.status === "PENDING" && (
+                        <span className="text-xs text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+                          Pendiente de aceptar
+                        </span>
+                      )}
+                      {sec.status === "INACTIVE" && (
                         <span className="text-[10px] uppercase tracking-wide text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded">
                           Inactiva
                         </span>
@@ -425,7 +474,25 @@ export default function ConfiguracionPage() {
                       <CalendarClock className="w-3.5 h-3.5" strokeWidth={1.5} />
                       Horario
                     </button>
-                    {/* Activar / desactivar */}
+                    {sec.status === "ACTIVE" && (
+                      <button
+                        onClick={() => setResetting({ id: sec.id, password: "" })}
+                        title="Ponerle una contraseña nueva"
+                        aria-label={`Ponerle una contraseña nueva a ${sec.name}`}
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-navy hover:bg-gray-100 transition-colors"
+                      >
+                        <KeyRound className="w-4 h-4" strokeWidth={1.5} />
+                      </button>
+                    )}
+                    {sec.status === "PENDING" ? (
+                      <button
+                        onClick={() => handleCancelInvitation(sec)}
+                        className="text-xs font-medium px-2.5 py-1.5 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors"
+                      >
+                        Cancelar invitación
+                      </button>
+                    ) : (
+                    /* Activar / desactivar */
                     <button
                       onClick={() => handleToggleActive(sec)}
                       title={sec.isActive ? "Desactivar acceso" : "Reactivar acceso"}
@@ -437,7 +504,28 @@ export default function ConfiguracionPage() {
                     >
                       <Power className="w-4 h-4" strokeWidth={1.5} />
                     </button>
+                    )}
                   </div>
+                  {resetting?.id === sec.id && (
+                    <form onSubmit={handleResetPassword} className="w-full flex gap-2 pt-1">
+                      <input
+                        type="text"
+                        autoFocus
+                        minLength={6}
+                        required
+                        value={resetting.password}
+                        onChange={(e) => setResetting({ id: sec.id, password: e.target.value })}
+                        placeholder="Contraseña temporal nueva (mín. 6 caracteres)"
+                        className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-teal focus:border-teal outline-none"
+                      />
+                      <button type="submit" className="px-3 py-2 bg-navy text-white rounded-lg text-sm font-medium hover:bg-navy-dark">
+                        Guardar
+                      </button>
+                      <button type="button" onClick={() => setResetting(null)} className="px-3 py-2 text-sm text-gray-500 hover:text-gray-700">
+                        Cancelar
+                      </button>
+                    </form>
+                  )}
                 </div>
               ))}
             </div>
@@ -446,31 +534,43 @@ export default function ConfiguracionPage() {
           )}
 
           {/* Create secretary form */}
-          <div className="border-t border-gray-100 pt-4">
+          <form onSubmit={handleAddStaff} className="border-t border-gray-100 pt-4">
             <p className="text-xs font-semibold text-gray-700 mb-3">Agregar secretaria</p>
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              <input
-                type="text"
-                value={newStaff.name}
-                onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
-                placeholder="Nombre"
-                className={inputClass}
-              />
-              <input
-                type="email"
-                value={newStaff.email}
-                onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })}
-                placeholder="Correo electrónico"
-                className={inputClass}
-              />
-            </div>
             <input
-              type="text"
-              value={newStaff.password}
-              onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
-              placeholder="Contraseña temporal (mín. 6 caracteres)"
+              type="email"
+              value={newStaff.email}
+              onChange={(e) => {
+                setNewStaff({ ...newStaff, email: e.target.value });
+                setHasAccount(null);
+              }}
+              placeholder="Correo electrónico de tu secretaria"
               className={`${inputClass} mb-3`}
             />
+            {hasAccount && (
+              <p className="mb-3 p-3 rounded-lg border border-teal/30 bg-teal/5 text-sm text-gray-700">
+                Ese correo ya tiene cuenta en TurnoMedico. Envíale una invitación: entrará con su
+                contraseña de siempre y verá tu consultorio cuando la acepte.
+              </p>
+            )}
+            {hasAccount === false && (
+              <div className="grid grid-cols-2 gap-3 mb-3">
+                <input
+                  type="text"
+                  value={newStaff.name}
+                  onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
+                  placeholder="Nombre"
+                  className={inputClass}
+                />
+                <input
+                  type="text"
+                  value={newStaff.password}
+                  onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
+                  placeholder="Contraseña temporal (mín. 6)"
+                  className={inputClass}
+                />
+              </div>
+            )}
+            {hasAccount !== null && (
             <label className="flex items-center gap-2 mb-4 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -480,8 +580,9 @@ export default function ConfiguracionPage() {
               />
               <span className="text-sm text-gray-700">Puede editar mi horario laboral</span>
             </label>
+            )}
             <button
-              onClick={handleCreateStaff}
+              type="submit"
               disabled={creatingStaff}
               className="inline-flex items-center gap-1.5 bg-navy text-white px-4 py-2.5 rounded-lg text-sm font-medium hover:bg-navy-dark transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
             >
@@ -490,9 +591,13 @@ export default function ConfiguracionPage() {
               ) : (
                 <Plus className="w-4 h-4" strokeWidth={1.5} />
               )}
-              {creatingStaff ? "Creando..." : "Crear secretaria"}
+              {hasAccount === null
+                ? "Continuar"
+                : hasAccount
+                  ? "Enviar invitación"
+                  : "Crear secretaria"}
             </button>
-          </div>
+          </form>
         </div>
 
         {/* Subscription card */}

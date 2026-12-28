@@ -5,12 +5,19 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import {
+  clearOffice,
   clearReturnPath,
   clearTokens,
   dashboard,
+  getLastOffice,
+  getOffice,
   getToken,
+  MeData,
   SessionExpiredError,
+  setOffice,
 } from "@/lib/api";
+import ChangePasswordModal from "@/components/ChangePasswordModal";
+import OfficeInvitations from "@/components/OfficeInvitations";
 import {
   Calendar,
   Users,
@@ -22,6 +29,8 @@ import {
   Banknote,
   ClipboardList,
   ListOrdered,
+  KeyRound,
+  Loader2,
 } from "lucide-react";
 
 type NavVisibility = true | false | "schedule";
@@ -60,11 +69,14 @@ interface TenantData {
   doctorProfile?: { specialty: string; agendaActive: boolean } | null;
 }
 
-interface MeData {
-  id: string;
-  name: string;
-  role: "DOCTOR" | "SECRETARY" | "PLATFORM_ADMIN";
-  canManageSchedule: boolean;
+/** El de esta pestaña, si no el último que usó, si no el primero. */
+function chooseOffice(offices: MeData["offices"]) {
+  return (
+    offices.find((o) => o.id === getOffice()) ??
+    offices.find((o) => o.id === getLastOffice()) ??
+    offices[0] ??
+    null
+  );
 }
 
 export default function DashboardLayout({
@@ -78,6 +90,8 @@ export default function DashboardLayout({
   const [me, setMe] = useState<MeData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [office, setCurrentOffice] = useState<MeData["offices"][number] | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
 
   useEffect(() => {
     const token = getToken();
@@ -86,10 +100,23 @@ export default function DashboardLayout({
       return;
     }
 
-    Promise.all([dashboard.getTenant(token), dashboard.getMe(token)])
-      .then(([tenantData, meData]) => {
-        setTenant(tenantData as TenantData);
-        setMe(meData as MeData);
+    dashboard
+      .getMe(token)
+      .then(async (meData) => {
+        if (meData.role === "SECRETARY") {
+          // Queda elegido ANTES de mostrar la página, para que todo lo que
+          // esta pida sea ya de ese consultorio.
+          const chosen = chooseOffice(meData.offices);
+          if (chosen) setOffice(chosen.id);
+          else clearOffice();
+          setCurrentOffice(chosen);
+          setMe(meData);
+          if (!chosen) return;
+        } else {
+          clearOffice();
+          setMe(meData);
+        }
+        setTenant((await dashboard.getTenant(token)) as TenantData);
       })
       .catch((err) => {
         // Si la sesión venció, api() ya está enviando al login. Cualquier otra
@@ -102,23 +129,32 @@ export default function DashboardLayout({
   // Gating de rutas para la secretaria
   useEffect(() => {
     if (!me || me.role !== "SECRETARY") return;
-    if (!secretaryCanAccess(pathname, me.canManageSchedule)) {
+    if (!secretaryCanAccess(pathname, office?.canManageSchedule ?? false)) {
       router.replace("/dashboard");
     }
-  }, [me, pathname, router]);
+  }, [me, office, pathname, router]);
 
   const handleLogout = () => {
     clearTokens();
+    clearOffice();
     clearReturnPath();
     router.push("/login");
   };
 
+  // Se recarga todo: no debe quedar en pantalla nada del otro consultorio.
+  const handleOfficeChange = (id: string) => {
+    setOffice(id);
+    window.location.assign("/dashboard");
+  };
+
   const isSecretary = me?.role === "SECRETARY";
+  const withoutOffice = isSecretary && !office;
 
   const navItems = ALL_NAV_ITEMS.filter((item) => {
     if (!isSecretary) return true;
+    if (withoutOffice) return false;
     if (item.secretary === true) return true;
-    if (item.secretary === "schedule") return me?.canManageSchedule ?? false;
+    if (item.secretary === "schedule") return office?.canManageSchedule ?? false;
     return false;
   });
 
@@ -172,6 +208,13 @@ export default function DashboardLayout({
         {/* Logout */}
         <div className="p-3 border-t border-gray-200">
           <button
+            onClick={() => setChangingPassword(true)}
+            className="flex items-center gap-3 w-full text-left text-sm text-gray-500 hover:text-navy px-3 py-2.5 rounded-lg hover:bg-gray-50 transition-colors"
+          >
+            <KeyRound className="w-5 h-5" strokeWidth={1.5} />
+            Cambiar contraseña
+          </button>
+          <button
             onClick={handleLogout}
             className="flex items-center gap-3 w-full text-left text-sm text-gray-500 hover:text-red-600 px-3 py-2.5 rounded-lg hover:bg-red-50 transition-colors"
           >
@@ -199,9 +242,25 @@ export default function DashboardLayout({
             )}
           </div>
           <div className="flex items-center gap-3">
+            {me && office && me.offices.length > 1 && (
+              <label className="flex items-center gap-2 text-sm text-gray-600">
+                Atendiendo a
+                <select
+                  value={office.id}
+                  onChange={(e) => handleOfficeChange(e.target.value)}
+                  className="border border-teal bg-teal/5 text-navy font-semibold rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-teal outline-none"
+                >
+                  {me.offices.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {loading ? (
               <div className="h-6 w-28 bg-gray-200 rounded-full animate-pulse" />
-            ) : (
+            ) : withoutOffice ? null : (
               <span
                 className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full ${
                   agendaActive
@@ -218,6 +277,17 @@ export default function DashboardLayout({
 
         {/* Page content */}
         <main className="area-imprimible flex-1 p-6">
+          {me && me.invitations.length > 0 && (
+            <OfficeInvitations me={me} onAnswered={() => window.location.reload()} />
+          )}
+          {isSecretary && me?.passwordIsTemporary && me.invitations.length === 0 && (
+            <div className="no-print mb-6 p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 text-sm flex flex-wrap items-center justify-between gap-2">
+              Tu contraseña la puso el médico que creó tu cuenta. Cámbiala por una que solo tú sepas.
+              <button onClick={() => setChangingPassword(true)} className="font-semibold underline">
+                Cambiar ahora
+              </button>
+            </div>
+          )}
           {loadFailed ? (
             <div className="max-w-md mx-auto mt-16 text-center">
               <p className="font-semibold text-navy">No se pudo conectar con el servidor</p>
@@ -231,11 +301,31 @@ export default function DashboardLayout({
                 Reintentar
               </button>
             </div>
+          ) : !me ? (
+            <div role="status" aria-label="Cargando" className="flex justify-center py-24">
+              <Loader2 className="w-6 h-6 text-teal animate-spin" />
+            </div>
+          ) : withoutOffice ? (
+            <div className="max-w-md mx-auto mt-16 text-center">
+              <p className="font-semibold text-navy">No tienes ningún consultorio activo</p>
+              <p className="text-sm text-gray-500 mt-1">
+                Cuando un médico te invite, verás aquí la invitación para aceptarla.
+              </p>
+            </div>
           ) : (
             children
           )}
         </main>
       </div>
+      {changingPassword && (
+        <ChangePasswordModal
+          onClose={() => setChangingPassword(false)}
+          onChanged={() => {
+            setChangingPassword(false);
+            setMe((prev) => prev && { ...prev, passwordIsTemporary: false });
+          }}
+        />
+      )}
     </div>
   );
 }
