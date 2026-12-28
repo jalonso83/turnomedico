@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -7,9 +8,11 @@ import {
 import { Prisma, StaffStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../database/prisma.service';
+import { isValidPhoneRD } from '../../common/utils/phone.util';
 import { sessionCutoff } from '../auth/session.util';
 import { CreateStaffDto } from './dto/create-staff.dto';
 import { InviteStaffDto } from './dto/invite-staff.dto';
+import { UpdateMeDto } from './dto/update-me.dto';
 import { UpdateStaffDto } from './dto/update-staff.dto';
 
 /**
@@ -52,6 +55,7 @@ export class StaffService {
         id: true,
         name: true,
         email: true,
+        phone: true,
         role: true,
         passwordIsTemporary: true,
         staffMemberships: {
@@ -88,6 +92,47 @@ export class StaffService {
           .map((m) => ({ id: m.id, officeName: m.tenant.name })),
       },
     };
+  }
+
+  /** La secretaria edita sus datos. El médico tiene su propio perfil. */
+  async updateMe(userId: string, dto: UpdateMeDto) {
+    if (dto.phone && !isValidPhoneRD(dto.phone)) {
+      throw new BadRequestException(
+        'El teléfono debe ser de 10 dígitos y empezar con 809, 829 o 849',
+      );
+    }
+
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: userId, role: 'SECRETARY' },
+      data: {
+        name: dto.name,
+        phone: dto.phone === '' ? null : dto.phone,
+      },
+    });
+    if (count === 0) {
+      throw new ForbiddenException('Esta página es solo para secretarias');
+    }
+
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { name: true, phone: true },
+    });
+    return { data: user, message: 'Datos guardados' };
+  }
+
+  /**
+   * Ella misma se retira de un consultorio. El vínculo queda inactivo, igual
+   * que cuando la desactiva el médico, y él puede volver a activarla.
+   */
+  async leaveOffice(userId: string, tenantId: string) {
+    const { count } = await this.prisma.staffMembership.updateMany({
+      where: { userId, tenantId, status: 'ACTIVE' },
+      data: { status: 'INACTIVE' },
+    });
+    if (count === 0) {
+      throw new NotFoundException('Ya no trabajas en ese consultorio');
+    }
+    return { data: { officeId: tenantId }, message: 'Consultorio retirado' };
   }
 
   /** Lista las secretarias del consultorio. */
