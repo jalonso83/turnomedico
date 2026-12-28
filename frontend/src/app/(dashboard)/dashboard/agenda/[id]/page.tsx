@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import FollowUpModal from "@/components/FollowUpModal";
+import PrescriptionPrint, { PrescriptionDoctor } from "@/components/PrescriptionPrint";
 import {
   ChevronLeft,
   ClipboardList,
@@ -26,7 +28,7 @@ import {
   CalendarPlus,
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
-import { ageFromBirthDate, formatCalendarDate } from "@/lib/dates";
+import { ageFromBirthDate } from "@/lib/dates";
 
 type Tab = "nota" | "vitales" | "receta";
 
@@ -125,10 +127,14 @@ function calcBmi(weight: string, height: string): { bmi: number; label: string; 
   return { bmi: Math.round(bmi * 10) / 10, label, color };
 }
 
-function formatDate(d: string) {
-  return formatCalendarDate(d, {
-    weekday: "long", year: "numeric", month: "long", day: "numeric",
-  });
+async function loadPrescriptionDoctor(token: string): Promise<PrescriptionDoctor> {
+  const { tenant, doctorProfile, user } = (await dashboard.getTenant(token)) as {
+    tenant: { name: string };
+    doctorProfile: Omit<PrescriptionDoctor, "name"> | null;
+    user: { name: string } | null;
+  };
+  if (!doctorProfile) throw new Error("Completa tu perfil para imprimir recetas");
+  return { ...doctorProfile, name: user?.name || tenant.name };
 }
 
 export default function AtenderCitaPage() {
@@ -159,6 +165,7 @@ export default function AtenderCitaPage() {
   const [rxNotes, setRxNotes] = useState("");
   const [savingRx, setSavingRx] = useState(false);
   const [rxMsg, setRxMsg] = useState("");
+  const [doctor, setDoctor] = useState<PrescriptionDoctor | null>(null);
   const [showFollowUp, setShowFollowUp] = useState(false);
   const [followUpMsg, setFollowUpMsg] = useState("");
 
@@ -223,6 +230,12 @@ export default function AtenderCitaPage() {
   }, [appointmentId, router]);
 
   useEffect(() => { fetchRecord(); }, [fetchRecord]);
+
+  useEffect(() => {
+    const token = getToken();
+    // Si falla, se intenta de nuevo al imprimir.
+    if (token) loadPrescriptionDoctor(token).then(setDoctor).catch(() => {});
+  }, []);
 
   const bmi = useMemo(() => calcBmi(vitals.weight, vitals.height), [vitals.weight, vitals.height]);
 
@@ -384,7 +397,28 @@ export default function AtenderCitaPage() {
     setRxNotes(notes);
   };
 
-  const handlePrintRx = () => window.print();
+  const handlePrintRx = async () => {
+    const token = getToken();
+    if (!token || !record) return;
+    if (!doctor) {
+      try {
+        const loaded = await loadPrescriptionDoctor(token);
+        flushSync(() => setDoctor(loaded));
+      } catch (err) {
+        marcarError("rx", err, "No se pudieron cargar tus datos para la receta");
+        return;
+      }
+    }
+    limpiarError("rx");
+    // El título es el nombre que propone el navegador al guardar como PDF.
+    const { patient, date } = record.appointment;
+    const title = document.title;
+    document.title = `Receta ${patient.name} ${date.slice(0, 10)}`;
+    window.addEventListener("afterprint", () => { document.title = title; }, { once: true });
+    window.print();
+  };
+
+  const rxToPrint = rxItems.filter((it) => it.drug.trim());
 
   if (loading) {
     return (
@@ -733,11 +767,21 @@ export default function AtenderCitaPage() {
               />
             </div>
 
+            {doctor && !doctor.licenseNumber?.trim() && (
+              <p className="mt-4 text-xs text-amber-700">
+                Tu perfil no tiene exequátur, así que la receta sale con el espacio en blanco.{" "}
+                <Link href="/dashboard/perfil" className="font-semibold underline">
+                  Agregarlo
+                </Link>
+              </p>
+            )}
+
             <div className="flex items-center justify-end gap-3 mt-6 pt-4 border-t border-gray-100">
               {rxMsg && <span className="text-sm text-teal">{rxMsg}</span>}
               <button
                 onClick={handlePrintRx}
-                className="inline-flex items-center gap-2 border border-navy text-navy px-4 py-2 rounded-lg text-sm font-medium hover:bg-navy/5"
+                disabled={rxToPrint.length === 0 && !rxNotes.trim()}
+                className="disabled:opacity-50 inline-flex items-center gap-2 border border-navy text-navy px-4 py-2 rounded-lg text-sm font-medium hover:bg-navy/5"
               >
                 <Printer className="w-4 h-4" strokeWidth={1.5} />
                 Imprimir
@@ -755,12 +799,15 @@ export default function AtenderCitaPage() {
 
           {/* Printable receta (hidden until print) */}
           <div className="print-only">
-            <PrintableReceta
-              patient={record.appointment.patient}
-              date={record.appointment.date}
-              items={rxItems.filter((it) => it.drug.trim())}
-              notes={rxNotes}
-            />
+            {doctor && (
+              <PrescriptionPrint
+                doctor={doctor}
+                patient={record.appointment.patient}
+                date={record.appointment.date}
+                items={rxToPrint}
+                notes={rxNotes}
+              />
+            )}
           </div>
         </>
       )}
@@ -870,63 +917,6 @@ function SaveBar({ saving, msg, onSave }: { saving: boolean; msg: string; onSave
         {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
         Guardar
       </button>
-    </div>
-  );
-}
-
-function PrintableReceta({
-  patient, date, items, notes,
-}: {
-  patient: { name: string; cedula: string | null; dateOfBirth: string | null };
-  date: string;
-  items: RxItem[];
-  notes: string;
-}) {
-  const age = ageFromBirthDate(patient.dateOfBirth);
-  return (
-    <div style={{ padding: "1.5cm", fontFamily: "Georgia, serif", color: "#111", maxWidth: "21cm" }}>
-      <h1 style={{ textAlign: "center", borderBottom: "2px solid #111", paddingBottom: 8, marginBottom: 16, fontSize: 18 }}>
-        Récipe Médico
-      </h1>
-      <div style={{ fontSize: 12, marginBottom: 12 }}>
-        <p><strong>Paciente:</strong> {patient.name}</p>
-        <p>
-          {patient.cedula && <><strong>Cédula:</strong> {patient.cedula} &nbsp;&nbsp;</>}
-          {age !== null && <><strong>Edad:</strong> {age} años &nbsp;&nbsp;</>}
-          <strong>Fecha:</strong> {formatDate(date)}
-        </p>
-      </div>
-      <hr style={{ border: 0, borderTop: "1px solid #999", margin: "12px 0" }} />
-      <div style={{ minHeight: "12cm", fontSize: 13 }}>
-        {items.length > 0 ? (
-          <ol style={{ paddingLeft: 20, lineHeight: 1.6 }}>
-            {items.map((it, i) => (
-              <li key={i} style={{ marginBottom: 10 }}>
-                <strong>{it.drug}</strong>
-                {it.dose && <> &mdash; {it.dose}</>}
-                {it.frequency && <> &mdash; {it.frequency}</>}
-                {it.duration && <> &mdash; {it.duration}</>}
-                {it.instructions && (
-                  <div style={{ fontSize: 11, color: "#444", marginLeft: 4 }}>{it.instructions}</div>
-                )}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p style={{ fontStyle: "italic" }}>Sin medicamentos prescritos.</p>
-        )}
-        {notes && (
-          <div style={{ marginTop: 16 }}>
-            <p style={{ fontWeight: "bold", marginBottom: 4 }}>Indicaciones:</p>
-            <p style={{ whiteSpace: "pre-wrap" }}>{notes}</p>
-          </div>
-        )}
-      </div>
-      <div style={{ marginTop: 60, fontSize: 11, textAlign: "center" }}>
-        <div style={{ borderTop: "1px solid #111", width: 240, margin: "0 auto", paddingTop: 4 }}>
-          Firma y sello del médico
-        </div>
-      </div>
     </div>
   );
 }
