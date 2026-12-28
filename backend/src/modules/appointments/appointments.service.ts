@@ -6,7 +6,9 @@ import {
 } from '@nestjs/common';
 import { AppointmentStatus } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { findOrCreatePatient } from '../patients/patient-matching';
 import { BookAppointmentDto } from './dto/book-appointment.dto';
+import { CreateWalkInDto } from './dto/create-walk-in.dto';
 import { UpdateStatusDto, AppointmentStatusEnum } from './dto/update-status.dto';
 import {
   dateOnlyUTC,
@@ -145,6 +147,7 @@ export class AppointmentsService {
       /** Cuándo se le avisó su turno. null = todavía no se le ha avisado. */
       notifiedAt: a.notifications[0]?.sentAt ?? null,
       notes: a.notes,
+      bookedByName: a.bookedByName,
       patient: a.patient,
       payment: a.payment
         ? {
@@ -376,16 +379,19 @@ export class AppointmentsService {
       throw new NotFoundException('Paciente no encontrado en este consultorio');
     }
 
+    let bookedByName: string | null = null;
     if (dto.parentAppointmentId) {
       const padre = await this.prisma.appointment.findFirst({
         where: { id: dto.parentAppointmentId, tenantId, patientId: dto.patientId },
-        select: { id: true },
+        select: { id: true, bookedByName: true },
       });
       if (!padre) {
         throw new BadRequestException(
           'La consulta de origen no existe o es de otro paciente',
         );
       }
+      // El aviso del seguimiento le llega a la misma persona.
+      bookedByName = padre.bookedByName;
     }
 
     // Misma disponibilidad que usa la reserva pública.
@@ -411,6 +417,7 @@ export class AppointmentsService {
         status: 'CONFIRMED',
         reason: dto.reason,
         parentAppointmentId: dto.parentAppointmentId ?? null,
+        bookedByName,
         notes: dto.notes ?? null,
       },
       include: { patient: { select: { id: true, name: true, phone: true } } },
@@ -537,35 +544,29 @@ export class AppointmentsService {
     };
   }
 
-  async createWalkIn(
-    tenantId: string,
-    data: { patientName: string; patientPhone: string; notes?: string; reason?: 'CONSULTATION' | 'RESULTS_DELIVERY' },
-  ) {
+  async createWalkIn(tenantId: string, data: CreateWalkInDto) {
     const today = this.getTodayDR();
     const nowTime = this.getCurrentTimeDR();
 
-    // Find or create patient
-    let patient = await this.prisma.patient.findUnique({
-      where: { phone: data.patientPhone },
-    });
-
-    if (!patient) {
-      patient = await this.prisma.patient.create({
-        data: {
-          phone: data.patientPhone,
-          name: data.patientName,
-        },
+    let patientId = data.patientId;
+    if (patientId) {
+      // Lo eligió la secretaria: tiene que ser de ESTE consultorio.
+      const link = await this.prisma.tenantPatient.findUnique({
+        where: { tenantId_patientId: { tenantId, patientId } },
+        select: { id: true },
       });
+      if (!link) {
+        throw new NotFoundException('Paciente no encontrado en este consultorio');
+      }
+    } else {
+      const patient = await this.prisma.$transaction((tx) =>
+        findOrCreatePatient(tx, tenantId, {
+          name: data.patientName,
+          phone: data.patientPhone,
+        }),
+      );
+      patientId = patient.id;
     }
-
-    // Find or create tenant-patient relationship
-    await this.prisma.tenantPatient.upsert({
-      where: {
-        tenantId_patientId: { tenantId, patientId: patient.id },
-      },
-      create: { tenantId, patientId: patient.id },
-      update: {},
-    });
 
     // Get next queue position
     const maxQueue = await this.prisma.appointment.aggregate({
@@ -591,7 +592,7 @@ export class AppointmentsService {
     const appointment = await this.prisma.appointment.create({
       data: {
         tenantId,
-        patientId: patient.id,
+        patientId,
         date: today,
         startTime: nowTime,
         endTime,
@@ -689,27 +690,9 @@ export class AppointmentsService {
         throw new ConflictException('Ya no quedan cupos para ese día');
       }
 
-      // Find or create patient
-      let patient = await tx.patient.findUnique({
-        where: { phone: dto.patientPhone },
-      });
-
-      if (!patient) {
-        patient = await tx.patient.create({
-          data: {
-            phone: dto.patientPhone,
-            name: dto.patientName,
-          },
-        });
-      }
-
-      // Find or create tenant-patient
-      await tx.tenantPatient.upsert({
-        where: {
-          tenantId_patientId: { tenantId, patientId: patient.id },
-        },
-        create: { tenantId, patientId: patient.id },
-        update: {},
+      const patient = await findOrCreatePatient(tx, tenantId, {
+        name: dto.patientName,
+        phone: dto.patientPhone,
       });
 
       // Compatibilidad: si el cliente envió startTime, lo guardamos como dato extra.
@@ -728,7 +711,8 @@ export class AppointmentsService {
           endTime: null,
           queuePosition: null,
           status: 'PENDING',
-            reason: dto.reason,
+          reason: dto.reason,
+          bookedByName: dto.bookedByName ?? null,
         },
       });
 

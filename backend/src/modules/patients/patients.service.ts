@@ -6,69 +6,33 @@ import {
 } from '@nestjs/common';
 import { AppointmentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import {
+  findPatientsByPhones,
+  isPossibleDuplicate,
+  phoneDigits,
+} from './patient-matching';
 import { isValidPhoneRD } from '../../common/utils/phone.util';
 import { todayRDDate } from '../../common/utils/timezone.util';
-
-/** Los 10 dígitos del número, sin guiones ni el 1 inicial. */
-function phoneDigits(phone: string): string {
-  return phone.replace(/\D/g, '').slice(-10);
-}
 
 @Injectable()
 export class PatientsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findOrCreate(phone: string, name?: string) {
-    let patient = await this.prisma.patient.findUnique({
-      where: { phone },
-    });
-
-    if (!patient) {
-      patient = await this.prisma.patient.create({
-        data: {
-          phone,
-          name: name ?? 'Paciente',
-        },
-      });
-    } else if (name && patient.name === 'Paciente') {
-      patient = await this.prisma.patient.update({
-        where: { id: patient.id },
-        data: { name },
-      });
-    }
-
-    return patient;
-  }
-
-  async findOrCreateTenantPatient(tenantId: string, patientId: string) {
-    let tp = await this.prisma.tenantPatient.findUnique({
-      where: {
-        tenantId_patientId: { tenantId, patientId },
-      },
-    });
-
-    if (!tp) {
-      tp = await this.prisma.tenantPatient.create({
-        data: { tenantId, patientId },
-      });
-    }
-
-    return tp;
-  }
-
   /**
-   * Lista paginada de pacientes del consultorio.
-   *
-   * El orden es `updatedAt desc` de la relación tenant-paciente, que en la
-   * práctica es "actividad más reciente": reservar una cita hace upsert de esa
-   * fila y le mueve la fecha.
-   *
-   * Antes esta función reordenaba el resultado por `lastVisit` DESPUÉS de
-   * paginar, así que cada página venía ordenada por su cuenta y un paciente de
-   * la página 2 podía tener una visita más reciente que uno de la página 1.
-   * Sin paginado en pantalla el detalle pasaba inadvertido; con paginado se ve.
-   * Se quitó ese reordenamiento: el orden es uno solo y vale para toda la lista.
+   * Pacientes del consultorio con ese teléfono. Solo para el personal: en la
+   * web pública, dejaría ver quién es paciente con solo escribir un número.
    */
+  async listByPhone(tenantId: string, phone: string) {
+    const found =
+      phoneDigits(phone).length === 10
+        ? await findPatientsByPhones(this.prisma, tenantId, [phone])
+        : [];
+    return {
+      data: found.map(({ id, name }) => ({ id, name })),
+      message: 'Pacientes con ese teléfono',
+    };
+  }
+
   async listByTenant(tenantId: string, search?: string, page = 1, limit = 20) {
     // Sin techo, un `?limit=100000` traería la tabla entera de un golpe.
     limit = Math.min(Math.max(Number.isFinite(limit) ? limit : 20, 1), 100);
@@ -121,8 +85,21 @@ export class PatientsService {
       ]),
     );
 
+    const samePhone = await findPatientsByPhones(
+      this.prisma,
+      tenantId,
+      tenantPatients.map((tp) => tp.patient.phone),
+    );
+
     const patients = tenantPatients.map((tp) => {
       const stats = statsMap.get(tp.patientId);
+      const digits = phoneDigits(tp.patient.phone);
+      const duplicate = samePhone.find(
+        (p) =>
+          p.digits === digits &&
+          p.id !== tp.patientId &&
+          isPossibleDuplicate(p.name, tp.patient.name),
+      );
       return {
         id: tp.patient.id,
         tenantPatientId: tp.id,
@@ -134,6 +111,8 @@ export class PatientsService {
         isVip: tp.isVip,
         totalAppointments: stats?.totalAppointments ?? 0,
         lastVisit: stats?.lastVisit ?? null,
+        /** Mismo teléfono y nombre parecido: puede ser la misma persona. */
+        possibleDuplicate: duplicate?.name ?? null,
       };
     });
 
@@ -315,22 +294,6 @@ export class PatientsService {
     return { data: { timeline }, message: 'Línea de tiempo del paciente' };
   }
 
-  async findByPhone(phone: string) {
-    const patient = await this.prisma.patient.findUnique({
-      where: { phone },
-    });
-
-    if (!patient) {
-      throw new NotFoundException('Paciente no encontrado');
-    }
-
-    return patient;
-  }
-
-  async search(tenantId: string, query: string) {
-    return this.listByTenant(tenantId, query, 1, 20);
-  }
-
   async getAppointmentHistory(patientId: string, tenantId: string) {
     const tp = await this.prisma.tenantPatient.findUnique({
       where: {
@@ -420,12 +383,20 @@ export class PatientsService {
       select: { id: true, date: true, startTime: true, status: true, reason: true },
     });
 
+    const samePhone = await findPatientsByPhones(this.prisma, tenantId, [
+      tp.patient.phone,
+    ]);
+
     return {
       data: {
         id: tp.patient.id,
         tenantPatientId: tp.id,
         name: tp.patient.name,
         phone: tp.patient.phone,
+        /** Otros pacientes del consultorio que usan este mismo teléfono. */
+        samePhone: samePhone
+          .filter((p) => p.id !== patientId)
+          .map(({ id, name }) => ({ id, name })),
         phoneEditable: !(await this.isInAnotherTenant(patientId, tenantId)),
         email: tp.patient.email,
         cedula: tp.patient.cedula,
@@ -452,13 +423,12 @@ export class PatientsService {
   }
 
   /**
-   * El teléfono identifica al paciente en TODO el sistema: con él se le
-   * reconoce al reservar en cualquier consultorio.
+   * Un teléfono repetido se permite (familias). Lo que no se puede es cambiarle
+   * el contacto a un paciente cuya ficha usa también otro consultorio.
    */
   private async assertPhoneCanChange(
     patientId: string,
     tenantId: string,
-    currentPhone: string,
     newPhone: string,
   ) {
     if (!isValidPhoneRD(newPhone)) {
@@ -469,29 +439,6 @@ export class PatientsService {
     if (await this.isInAnotherTenant(patientId, tenantId)) {
       throw new ConflictException(
         'El teléfono no se puede cambiar desde aquí: el paciente también está registrado en otro consultorio',
-      );
-    }
-
-    const digits = phoneDigits(newPhone);
-    if (digits === phoneDigits(currentPhone)) return; // solo cambió el formato
-
-    // Se comparan los dígitos: "809-555-1234" y "8095551234" son el mismo número.
-    const owners = await this.prisma.$queryRaw<{ name: string; here: boolean }[]>`
-      SELECT p.name, EXISTS (
-        SELECT 1 FROM tenant_patients tp
-        WHERE tp.patient_id = p.id AND tp.tenant_id = ${tenantId}
-      ) AS here
-      FROM patients p
-      WHERE p.id <> ${patientId}
-        AND right(regexp_replace(p.phone, '[^0-9]', '', 'g'), 10) = ${digits}
-      ORDER BY here DESC
-      LIMIT 1`;
-    if (owners.length > 0) {
-      // El nombre solo se dice si es paciente de este mismo consultorio.
-      throw new ConflictException(
-        owners[0].here
-          ? `Ese teléfono ya es de otro paciente: ${owners[0].name}`
-          : 'Ese teléfono ya está registrado a nombre de otro paciente',
       );
     }
   }
@@ -527,7 +474,6 @@ export class PatientsService {
       await this.assertPhoneCanChange(
         patientId,
         tenantId,
-        tp.patient.phone,
         data.phone!,
       );
     }

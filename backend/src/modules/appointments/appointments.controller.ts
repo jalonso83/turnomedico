@@ -15,6 +15,7 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { AppointmentsService } from './appointments.service';
 import { UpdateStatusDto } from './dto/update-status.dto';
+import { CreateWalkInDto } from './dto/create-walk-in.dto';
 import { AppointmentReasonEnum } from './dto/book-appointment.dto';
 import {
   ConfirmDayDto,
@@ -117,13 +118,7 @@ export class AppointmentsController {
   @ApiOperation({ summary: 'Register a walk-in patient' })
   async createWalkIn(
     @CurrentTenant() tenantId: string,
-    @Body()
-    data: {
-      patientName: string;
-      patientPhone: string;
-      notes?: string;
-      reason?: AppointmentReasonEnum;
-    },
+    @Body() data: CreateWalkInDto,
   ) {
     return this.appointmentsService.createWalkIn(tenantId, data);
   }

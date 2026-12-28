@@ -286,7 +286,9 @@ model User {
 /// Pacientes (identificados globalmente por teléfono)
 model Patient {
   id          String    @id @default(cuid())
-  phone       String    @unique @db.VarChar(20)
+  /// Dato de contacto, NO identifica al paciente: una madre y su hijo pueden
+  /// compartirlo. Ver patient-matching.ts.
+  phone       String    @db.VarChar(20)
   name        String    @db.VarChar(200)
   email       String?   @db.VarChar(200)
   cedula      String?   @db.VarChar(20)
@@ -409,6 +411,9 @@ model Appointment {
   status        AppointmentStatus @default(PENDING)
   reason        AppointmentReason @default(CONSULTATION)
   queuePosition Int?              @map("queue_position")
+
+  /// Quién reservó, si no fue el propio paciente (ej. la madre de un niño).
+  bookedByName String? @map("booked_by_name") @db.VarChar(200)
 
   notes        String? @db.Text
   cancelReason String? @map("cancel_reason") @db.VarChar(300)

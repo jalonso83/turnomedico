@@ -46,6 +46,16 @@ export class PatientsController {
     );
   }
 
+  @Get('by-phone')
+  @ApiOperation({ summary: 'Patients of this tenant sharing a phone number' })
+  @ApiQuery({ name: 'phone', required: true })
+  async byPhone(
+    @CurrentTenant() tenantId: string,
+    @Query('phone') phone?: string,
+  ) {
+    return this.patientsService.listByPhone(tenantId, phone ?? '');
+  }
+
   // ── Datos básicos (NO clínicos) — secretaria + doctor ──────────────
 
   @Get(':id/basic')
