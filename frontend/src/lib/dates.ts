@@ -12,6 +12,12 @@ export function formatCalendarDate(
   return date.toLocaleDateString("es-DO", { ...options, timeZone: "UTC" });
 }
 
+/** Si una fecha de calendario ya pasó, según el día en RD. */
+export function isPastDay(date: string): boolean {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Santo_Domingo" });
+  return date.slice(0, 10) < today;
+}
+
 /** Edad cumplida hoy, según el calendario de quien mira la página. */
 export function ageFromBirthDate(value?: string | null): number | null {
   if (!value) return null;

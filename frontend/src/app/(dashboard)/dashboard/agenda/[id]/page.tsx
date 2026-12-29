@@ -26,9 +26,12 @@ import {
   Cake,
   IdCard,
   CalendarPlus,
+  Lock,
+  Pencil,
+  Check,
 } from "lucide-react";
 import { getToken, dashboard } from "@/lib/api";
-import { ageFromBirthDate } from "@/lib/dates";
+import { ageFromBirthDate, formatCalendarDate, isPastDay } from "@/lib/dates";
 import { getPatientListPath } from "@/lib/patient-list";
 
 type Tab = "nota" | "vitales" | "receta";
@@ -148,6 +151,10 @@ export default function AtenderCitaPage() {
   const [record, setRecord] = useState<MedicalRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Una consulta completada de otro día abre en solo lectura: como aquí todo se
+  // guarda solo, una tecla por accidente cambiaría el expediente.
+  const [correcting, setCorrecting] = useState(false);
+  const [finishing, setFinishing] = useState(false);
 
   // SOAP form
   const [soap, setSoap] = useState({ subjective: "", objective: "", assessment: "", plan: "" });
@@ -381,6 +388,18 @@ export default function AtenderCitaPage() {
     setTab(next);
   };
 
+  /** Guarda lo pendiente y vuelve a solo lectura; si algo falla, sigue abierta. */
+  const finishCorrection = async () => {
+    setFinishing(true);
+    await handleTabChange(tab);
+    const { soap: s, vitals: v, rx } = dirtyRef.current;
+    if (!s && !v && !rx) {
+      setRxItems((items) => items.filter((it) => it.drug.trim()));
+      setCorrecting(false);
+    }
+    setFinishing(false);
+  };
+
   // Marcadores de cambios (disparan el autosave y el flush al salir).
   const updateSoap = (patch: Partial<typeof soap>) => {
     dirtyRef.current.soap = true;
@@ -456,6 +475,10 @@ export default function AtenderCitaPage() {
             label: "Ficha del paciente",
           }
         : { href: "/dashboard", label: "Agenda" };
+
+  const isOldVisit =
+    record.appointment.status === "COMPLETED" && isPastDay(record.appointment.date);
+  const readOnly = isOldVisit && !correcting;
 
   const age = ageFromBirthDate(record.appointment.patient.dateOfBirth);
 
@@ -570,6 +593,41 @@ export default function AtenderCitaPage() {
         </div>
       </div>
 
+      {isOldVisit && (
+        <div
+          className={`mb-4 flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 text-sm no-print ${
+            correcting
+              ? "border-amber-300 bg-amber-50 text-amber-900"
+              : "border-gray-200 bg-gray-50 text-gray-700"
+          }`}
+        >
+          {correcting ? (
+            <Pencil className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+          ) : (
+            <Lock className="w-4 h-4 shrink-0 text-gray-500" strokeWidth={1.5} />
+          )}
+          <p className="flex-1 min-w-[14rem]">
+            {correcting ? "Estás corrigiendo la consulta del " : "Consulta completada el "}
+            <strong>{formatCalendarDate(record.appointment.date)}</strong>.{" "}
+            {correcting ? "Los cambios se guardan solos." : "Está en solo lectura."}
+          </p>
+          <button
+            onClick={correcting ? finishCorrection : () => setCorrecting(true)}
+            disabled={finishing}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-navy bg-white px-3 py-1.5 text-sm font-medium text-navy hover:bg-navy/5 disabled:opacity-60"
+          >
+            {finishing ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : correcting ? (
+              <Check className="w-4 h-4" strokeWidth={1.5} />
+            ) : (
+              <Pencil className="w-4 h-4" strokeWidth={1.5} />
+            )}
+            {correcting ? "Terminar" : "Corregir"}
+          </button>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex gap-1 border-b border-gray-200 mb-4 no-print">
         {(["nota", "vitales", "receta"] as const).map((t) => {
@@ -626,27 +684,31 @@ export default function AtenderCitaPage() {
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 no-print">
           <div className="space-y-4">
             <SoapField
+              readOnly={readOnly}
               letter="S" title="Subjetivo" hint="Motivo de consulta, síntomas, anamnesis"
               value={soap.subjective}
               onChange={(v) => updateSoap({ subjective: v })}
             />
             <SoapField
+              readOnly={readOnly}
               letter="O" title="Objetivo" hint="Examen físico, hallazgos clínicos"
               value={soap.objective}
               onChange={(v) => updateSoap({ objective: v })}
             />
             <SoapField
+              readOnly={readOnly}
               letter="A" title="Análisis / Diagnóstico" hint="Impresión clínica, diagnóstico"
               value={soap.assessment}
               onChange={(v) => updateSoap({ assessment: v })}
             />
             <SoapField
+              readOnly={readOnly}
               letter="P" title="Plan / Indicaciones" hint="Próximos pasos, estudios, recomendaciones"
               value={soap.plan}
               onChange={(v) => updateSoap({ plan: v })}
             />
           </div>
-          <SaveBar saving={savingSoap} msg={soapMsg} onSave={handleSaveSoap} />
+          {!readOnly && <SaveBar saving={savingSoap} msg={soapMsg} onSave={handleSaveSoap} />}
         </div>
       )}
 
@@ -654,21 +716,21 @@ export default function AtenderCitaPage() {
       {tab === "vitales" && (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 no-print">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <VitalsField label="PA sistólica" unit="mmHg" value={vitals.bloodPressureSys}
+            <VitalsField readOnly={readOnly} label="PA sistólica" unit="mmHg" value={vitals.bloodPressureSys}
               onChange={(v) => updateVitals({ bloodPressureSys: v })} />
-            <VitalsField label="PA diastólica" unit="mmHg" value={vitals.bloodPressureDia}
+            <VitalsField readOnly={readOnly} label="PA diastólica" unit="mmHg" value={vitals.bloodPressureDia}
               onChange={(v) => updateVitals({ bloodPressureDia: v })} />
-            <VitalsField label="Frecuencia cardíaca" unit="lpm" value={vitals.heartRate}
+            <VitalsField readOnly={readOnly} label="Frecuencia cardíaca" unit="lpm" value={vitals.heartRate}
               onChange={(v) => updateVitals({ heartRate: v })} />
-            <VitalsField label="Frecuencia respiratoria" unit="rpm" value={vitals.respiratoryRate}
+            <VitalsField readOnly={readOnly} label="Frecuencia respiratoria" unit="rpm" value={vitals.respiratoryRate}
               onChange={(v) => updateVitals({ respiratoryRate: v })} />
-            <VitalsField label="Temperatura" unit="°C" step="0.1" value={vitals.temperature}
+            <VitalsField readOnly={readOnly} label="Temperatura" unit="°C" step="0.1" value={vitals.temperature}
               onChange={(v) => updateVitals({ temperature: v })} />
-            <VitalsField label="Saturación O₂" unit="%" value={vitals.oxygenSaturation}
+            <VitalsField readOnly={readOnly} label="Saturación O₂" unit="%" value={vitals.oxygenSaturation}
               onChange={(v) => updateVitals({ oxygenSaturation: v })} />
-            <VitalsField label="Peso" unit="kg" step="0.1" value={vitals.weight}
+            <VitalsField readOnly={readOnly} label="Peso" unit="kg" step="0.1" value={vitals.weight}
               onChange={(v) => updateVitals({ weight: v })} />
-            <VitalsField label="Talla" unit="cm" value={vitals.height}
+            <VitalsField readOnly={readOnly} label="Talla" unit="cm" value={vitals.height}
               onChange={(v) => updateVitals({ height: v })} />
           </div>
           {bmi && (
@@ -678,7 +740,7 @@ export default function AtenderCitaPage() {
               <span className={`text-sm font-medium ${bmi.color}`}>{bmi.label}</span>
             </div>
           )}
-          <SaveBar saving={savingVitals} msg={vitalsMsg} onSave={handleSaveVitals} />
+          {!readOnly && <SaveBar saving={savingVitals} msg={vitalsMsg} onSave={handleSaveVitals} />}
         </div>
       )}
 
@@ -688,18 +750,24 @@ export default function AtenderCitaPage() {
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 no-print">
             <div className="flex items-center justify-between mb-4">
               <p className="text-sm font-medium text-gray-700">Medicamentos</p>
-              <button
-                onClick={() => setRxItemsDirty([...rxItems, emptyRxItem()])}
-                className="inline-flex items-center gap-1.5 text-sm text-teal hover:text-teal-dark"
-              >
-                <Plus className="w-4 h-4" strokeWidth={1.5} />
-                Agregar
-              </button>
+              {!readOnly && (
+                <button
+                  onClick={() => setRxItemsDirty([...rxItems, emptyRxItem()])}
+                  className="inline-flex items-center gap-1.5 text-sm text-teal hover:text-teal-dark"
+                >
+                  <Plus className="w-4 h-4" strokeWidth={1.5} />
+                  Agregar
+                </button>
+              )}
             </div>
             {rxItems.length === 0 ? (
               <div className="text-center py-8 border-2 border-dashed border-gray-200 rounded-lg">
                 <Pill className="w-10 h-10 text-gray-300 mx-auto mb-2" strokeWidth={1.5} />
-                <p className="text-sm text-gray-500">Sin medicamentos. Agrega uno o usa solo las indicaciones de abajo.</p>
+                <p className="text-sm text-gray-500">
+                  {readOnly
+                    ? "Sin medicamentos en esta consulta."
+                    : "Sin medicamentos. Agrega uno o usa solo las indicaciones de abajo."}
+                </p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -709,9 +777,10 @@ export default function AtenderCitaPage() {
                       <label className="block text-xs font-medium text-gray-500 mb-1">Medicamento</label>
                       <input
                         type="text"
+                        readOnly={readOnly}
                         value={it.drug}
                         onChange={(e) => updateRxItem(idx, "drug", e.target.value, rxItems, setRxItemsDirty)}
-                        placeholder="Amoxicilina 500mg"
+                        placeholder={readOnly ? "" : "Amoxicilina 500mg"}
                         className="form-input"
                       />
                     </div>
@@ -719,9 +788,10 @@ export default function AtenderCitaPage() {
                       <label className="block text-xs font-medium text-gray-500 mb-1">Dosis</label>
                       <input
                         type="text"
+                        readOnly={readOnly}
                         value={it.dose}
                         onChange={(e) => updateRxItem(idx, "dose", e.target.value, rxItems, setRxItemsDirty)}
-                        placeholder="1 cápsula"
+                        placeholder={readOnly ? "" : "1 cápsula"}
                         className="form-input"
                       />
                     </div>
@@ -729,9 +799,10 @@ export default function AtenderCitaPage() {
                       <label className="block text-xs font-medium text-gray-500 mb-1">Frecuencia</label>
                       <input
                         type="text"
+                        readOnly={readOnly}
                         value={it.frequency}
                         onChange={(e) => updateRxItem(idx, "frequency", e.target.value, rxItems, setRxItemsDirty)}
-                        placeholder="c/ 8h"
+                        placeholder={readOnly ? "" : "c/ 8h"}
                         className="form-input"
                       />
                     </div>
@@ -739,28 +810,32 @@ export default function AtenderCitaPage() {
                       <label className="block text-xs font-medium text-gray-500 mb-1">Duración</label>
                       <input
                         type="text"
+                        readOnly={readOnly}
                         value={it.duration}
                         onChange={(e) => updateRxItem(idx, "duration", e.target.value, rxItems, setRxItemsDirty)}
-                        placeholder="7 días"
+                        placeholder={readOnly ? "" : "7 días"}
                         className="form-input"
                       />
                     </div>
                     <div className="md:col-span-1 flex md:items-end md:justify-end">
-                      <button
-                        onClick={() => setRxItemsDirty(rxItems.filter((_, i) => i !== idx))}
-                        className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-red-500 hover:bg-red-50"
-                        title="Eliminar"
-                      >
-                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
-                      </button>
+                      {!readOnly && (
+                        <button
+                          onClick={() => setRxItemsDirty(rxItems.filter((_, i) => i !== idx))}
+                          className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-red-500 hover:bg-red-50"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                        </button>
+                      )}
                     </div>
                     <div className="md:col-span-12">
                       <label className="block text-xs font-medium text-gray-500 mb-1">Instrucciones</label>
                       <input
                         type="text"
+                        readOnly={readOnly}
                         value={it.instructions}
                         onChange={(e) => updateRxItem(idx, "instructions", e.target.value, rxItems, setRxItemsDirty)}
-                        placeholder="Tomar con alimentos"
+                        placeholder={readOnly ? "" : "Tomar con alimentos"}
                         className="form-input"
                       />
                     </div>
@@ -773,9 +848,10 @@ export default function AtenderCitaPage() {
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Indicaciones adicionales</label>
               <textarea
                 value={rxNotes}
+                readOnly={readOnly}
                 onChange={(e) => setRxNotesDirty(e.target.value)}
                 rows={3}
-                placeholder="Reposo, dieta blanda, control en 7 días, etc."
+                placeholder={readOnly ? "Sin datos" : "Reposo, dieta blanda, control en 7 días, etc."}
                 className="form-input"
               />
             </div>
@@ -799,14 +875,16 @@ export default function AtenderCitaPage() {
                 <Printer className="w-4 h-4" strokeWidth={1.5} />
                 Imprimir
               </button>
-              <button
-                onClick={handleSaveRx}
-                disabled={savingRx}
-                className="inline-flex items-center gap-2 bg-navy text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-navy-dark disabled:opacity-60"
-              >
-                {savingRx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                Guardar
-              </button>
+              {!readOnly && (
+                <button
+                  onClick={handleSaveRx}
+                  disabled={savingRx}
+                  className="inline-flex items-center gap-2 bg-navy text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-navy-dark disabled:opacity-60"
+                >
+                  {savingRx ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  Guardar
+                </button>
+              )}
             </div>
           </div>
 
@@ -838,6 +916,12 @@ export default function AtenderCitaPage() {
         :global(.form-input:focus) {
           border-color: #14b8a6;
           box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.2);
+        }
+        :global(.form-input:read-only) {
+          background: #f9fafb;
+          border-color: #e5e7eb;
+          box-shadow: none;
+          field-sizing: content; /* el texto largo se lee completo */
         }
         :global(.print-only) { display: none; }
         @media print {
@@ -876,8 +960,8 @@ function updateRxItem(
 }
 
 function SoapField({
-  letter, title, hint, value, onChange,
-}: { letter: string; title: string; hint: string; value: string; onChange: (v: string) => void }) {
+  letter, title, hint, value, onChange, readOnly,
+}: { readOnly: boolean; letter: string; title: string; hint: string; value: string; onChange: (v: string) => void }) {
   return (
     <div>
       <div className="flex items-baseline gap-2 mb-1">
@@ -891,6 +975,8 @@ function SoapField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         rows={3}
+        readOnly={readOnly}
+        placeholder={readOnly ? "Sin datos" : undefined}
         className="form-input"
       />
     </div>
@@ -898,8 +984,8 @@ function SoapField({
 }
 
 function VitalsField({
-  label, unit, value, onChange, step,
-}: { label: string; unit: string; value: string; onChange: (v: string) => void; step?: string }) {
+  label, unit, value, onChange, step, readOnly,
+}: { readOnly: boolean; label: string; unit: string; value: string; onChange: (v: string) => void; step?: string }) {
   return (
     <div>
       <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
@@ -908,6 +994,7 @@ function VitalsField({
           type="number"
           inputMode="decimal"
           step={step ?? "1"}
+          readOnly={readOnly}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           className="form-input pr-12"
